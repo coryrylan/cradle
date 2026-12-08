@@ -1,12 +1,11 @@
 name: Deploy Docs
 
 on:
-  push:
+  # Build from main after semantic-release has committed the new CLI version.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
     branches: [main]
-    paths:
-      - 'projects/docs/**'
-      - 'projects/cli/**'
-      - '.github/workflows/deploy-docs.yml'
   workflow_dispatch:
 
 permissions:
@@ -20,6 +19,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -31,6 +31,14 @@ jobs:
         working-directory: projects/docs
         env:
           PAGES_BASE_URL: /cradle/
+      - name: Verify installer binary version
+        run: |
+          expected="$(bun -p "require('./projects/cli/package.json').version")"
+          actual="$(projects/docs/dist/bin/cradle-linux-x64 --version)"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::Installer binary reports $actual, expected $expected"
+            exit 1
+          fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

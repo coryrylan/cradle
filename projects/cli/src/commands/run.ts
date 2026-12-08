@@ -448,7 +448,7 @@ interface ProfileContext {
 
 /**
  * Nono-only artifact of the plan: the generated per-agent nono profile
- * (path + content; grants, network, and seatbelt rules baked in). Runs are
+ * (path + content; grants, network, command policies, and seatbelt rules baked in). Runs are
  * silent by default (`--silent` is passed to nono); `--verbose` shows nono's
  * capabilities banner (grants + network mode), and the generated profile file
  * is the complete audit surface (seatbelt rules never appear in the banner
@@ -480,6 +480,7 @@ async function buildProfile(ctx: ProfileContext): Promise<RunPlan['profile']> {
     stateDir: ctx.stateDir,
     grants: folder.sandbox.filesystem,
     rules: folder.sandbox.unsafeMacosSeatbeltRules,
+    commandPolicies: folder.sandbox.commandPolicies,
     terminalSocketPaths: ctx.terminalIntegrations.socketPaths,
     terminalExtensionFiles: ctx.terminalIntegrations.extensionFiles,
     ...(posture.network !== undefined ? { network: posture.network } : {}),

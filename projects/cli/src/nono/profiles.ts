@@ -1,5 +1,5 @@
 import { basename, isAbsolute, join, relative } from 'node:path';
-import type { AgentNetwork, AgentSandboxGrants } from '../agent/folder.js';
+import type { AgentNetwork, AgentSandbox, AgentSandboxGrants } from '../agent/folder.js';
 import cradlePiProfile from './cradle-pi.json' with { type: 'json' };
 
 /** Filename of the generated per-agent nono profile, written into the agent's state dir. */
@@ -58,6 +58,8 @@ export interface ProfileSpec {
   readonly rules: readonly string[];
   /** Precedence-resolved network posture, emitted as the profile's `network` block. Absent ⇒ nono default (open). */
   readonly network?: AgentNetwork;
+  /** Command policies copied into the profile for nono to validate and enforce. */
+  readonly commandPolicies?: AgentSandbox['commandPolicies'];
   /** Active host terminal sockets, granted connect access without bind or directory writes. */
   readonly terminalSocketPaths?: readonly string[];
   /** Installed hook files, including custom Pi homes and symlink targets outside the default Pi grant. */
@@ -83,7 +85,7 @@ type BaseFilesystem = {
  * `meta.name` is derived from the state-dir basename so every agent gets a
  * distinct profile identity (no cross-agent collisions in nono's state).
  * `~`/`$HOME` in the agent's grants are expanded here; base entries keep their
- * `$HOME` form (nono expands those). Net posture stays a `nono run` flag.
+ * `$HOME` form (nono expands those).
  *
  * The agent's `unsafe_macos_seatbelt_rules` are appended AFTER the base's rules:
  * Seatbelt is last-match-wins, so a later agent rule can widen (or override) a
@@ -122,7 +124,8 @@ export function buildProfileJson(spec: ProfileSpec): string {
       ...getUnixSocketGrants(spec)
     },
     unsafe_macos_seatbelt_rules: [...cradlePiProfile.unsafe_macos_seatbelt_rules, ...spec.rules],
-    ...(network !== undefined ? { network } : {})
+    ...(network !== undefined ? { network } : {}),
+    command_policies: spec.commandPolicies
   };
   return JSON.stringify(profile, null, 2);
 }

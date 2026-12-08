@@ -133,4 +133,4 @@ Cradle loads Pi’s MCP built-ins first, then generated provider and MCP registr
 
 ## sandbox/nono.json
 
-Sandbox posture — filesystem grants, network policy, and the sandbox opt-out — for the [nono](https://github.com/nolabs-ai/nono) host-OS-policy backend. See [Sandbox](../sandbox/) for the full reference.
+Configure filesystem grants, network and command policies, and the sandbox opt-out for the [nono](https://github.com/nolabs-ai/nono) backend. See [Sandbox](../sandbox/) for the full reference.

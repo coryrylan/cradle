@@ -1,8 +1,8 @@
 // Loader/validator for the agent folder format (see /ARCHITECTURE.md). A folder
 // with a SYSTEM.md or APPEND_SYSTEM.md is a complete agent; settings.json,
 // models.json, mcp.json, skills/, extensions/, and sandbox/nono.json
-// are optional. A folder with neither system-prompt file, and malformed JSON,
-// are hard errors; everything else unexpected is a warning + continue.
+// are optional. A folder with neither system-prompt file or an invalid config
+// can fail to load. Unknown keys are reported as warnings.
 
 import type { Dirent } from 'node:fs';
 import { lstat, readdir, stat } from 'node:fs/promises';
@@ -80,6 +80,8 @@ export interface AgentSandbox {
   readonly posture: AgentSandboxPosture;
   readonly network?: AgentNetwork;
   readonly filesystem: AgentSandboxGrants;
+  /** The command policy object from `sandbox/nono.json`; nono validates the nested rules. */
+  readonly commandPolicies?: Readonly<Record<string, JsonValue>>;
   /**
    * Raw macOS Seatbelt s-expression rules from `sandbox/nono.json`'s
    * `unsafe_macos_seatbelt_rules`, merged verbatim after the base profile's
@@ -413,13 +415,23 @@ async function loadSandbox(abs: string, entry: Dirent | undefined, warnings: str
 function readNonoSandbox(json: { readonly [key: string]: JsonValue }, path: string, warnings: string[]): AgentSandbox {
   const enabled = readBooleanKey(json, 'sandbox', path, warnings);
   const network = readNetwork(json, path, warnings);
+  const commandPolicies = json['command_policies'];
+  if (commandPolicies !== undefined && !isRecord(commandPolicies)) {
+    throw new Error(`${path}: command_policies must be an object`);
+  }
   warnNetRemoved(json, path, warnings);
   // `net` stays in the supported set only so the removed-key hint above is the
   // single message about it — not a duplicate generic "unsupported key".
-  warnUnsupportedKeys(json, path, ['sandbox', 'network', 'filesystem', 'unsafe_macos_seatbelt_rules', 'net'], warnings);
+  warnUnsupportedKeys(
+    json,
+    path,
+    ['sandbox', 'network', 'filesystem', 'command_policies', 'unsafe_macos_seatbelt_rules', 'net'],
+    warnings
+  );
   return {
     posture: enabled === false ? 'disabled' : 'enabled',
     ...(network !== undefined ? { network } : {}),
+    ...(commandPolicies !== undefined ? { commandPolicies } : {}),
     filesystem: readGrants(json['filesystem'], path, warnings),
     unsafeMacosSeatbeltRules: readSeatbeltRules(json['unsafe_macos_seatbelt_rules'], path, warnings)
   };

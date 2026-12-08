@@ -532,6 +532,14 @@ describe('loadAgentFolder', () => {
       expect(warningsText(folder)).toContain('network must be an object');
     });
 
+    it('should reject a non-object command_policies field', async () => {
+      await appendSystemMd();
+      await addFile('sandbox/nono.json', JSON.stringify({ command_policies: null }));
+      await expect(loadAgentFolder(dir)).rejects.toThrow(
+        `${join(dir, 'sandbox', 'nono.json')}: command_policies must be an object`
+      );
+    });
+
     it('should warn and drop malformed network fields, keeping the valid ones', async () => {
       await appendSystemMd();
       await addFile(
