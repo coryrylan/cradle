@@ -1,3 +1,9 @@
+## [1.8.0](https://github.com/coryrylan/cradle/compare/cradle-v1.7.0...cradle-v1.8.0) (2026-12-08)
+
+### Features
+
+* **cli:** command policies ([41e64af](https://github.com/coryrylan/cradle/commit/41e64afe85bc6b76b6b156ec9125f51a0c7e99d6))
+
 ## [1.7.0](https://github.com/coryrylan/cradle/compare/cradle-v1.6.0...cradle-v1.7.0) (2026-11-22)
 
 ### Features
