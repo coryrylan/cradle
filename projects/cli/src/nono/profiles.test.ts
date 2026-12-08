@@ -158,6 +158,10 @@ describe('buildProfileJson', () => {
     expect(build().network).toBeUndefined();
   });
 
+  it('omits command_policies when the agent sets no command policy', () => {
+    expect(build()).not.toHaveProperty('command_policies');
+  });
+
   it('emits a full block into the profile network block', () => {
     expect(build({ network: { block: true } }).network).toEqual({ block: true });
   });

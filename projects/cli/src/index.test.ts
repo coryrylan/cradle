@@ -40,6 +40,28 @@ describe('run command', () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  async function stubNono(exitCode = 0): Promise<Record<string, string>> {
+    const bin = join(root, 'bin');
+    await mkdir(bin);
+    await writeFile(join(bin, 'pi'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    await writeFile(
+      join(bin, 'nono'),
+      [
+        '#!/bin/sh',
+        '[ "$1" = run ] || exit 90',
+        'shift',
+        'if [ "$1" = --silent ]; then shift; fi',
+        '[ "$1" = --profile ] || exit 91',
+        '/bin/cat "$2" || exit 92',
+        ...(exitCode === 0 ? [] : ['echo "nono: invalid command policy" >&2']),
+        `exit ${String(exitCode)}`,
+        ''
+      ].join('\n'),
+      { mode: 0o755 }
+    );
+    return { ...env, HOME: root, PATH: `${bin}:${process.env.PATH ?? ''}` };
+  }
+
   it('prints the write plan and the composed nono command on --dry-run without needing bins', async () => {
     await writeFile(
       join(agentDir, 'models.json'),
@@ -283,6 +305,76 @@ describe('run command', () => {
     expect(stdout).toContain('write: ');
     expect(stdout).toContain('nono-profile.json');
     expect(exitCode).toBe(0);
+  });
+
+  it('passes command policies to nono for interactive and scheduled runs', async () => {
+    const commandPolicies = {
+      commands: {
+        echo: {
+          executable: '/bin/echo',
+          from: {
+            session: {
+              sandbox: { fs_read: ['.'] },
+              invocation_policy: {
+                default: 'deny',
+                allow: [
+                  { argv: { exact: ['hello', 'world'] }, reason: 'Allow the full greeting' },
+                  { argv: { prefix: ['hello'] } }
+                ]
+              }
+            }
+          }
+        }
+      }
+    };
+    const network = { allow_domain: ['example.com'] };
+    const dataDir = join(root, 'data');
+    await writeFile(
+      join(agentDir, 'sandbox', 'nono.json'),
+      JSON.stringify({
+        command_policies: commandPolicies,
+        filesystem: { read: ['~/data'] },
+        network,
+        unexpected: true
+      })
+    );
+    const scheduleCwd = join(root, 'scheduled-workdir');
+    await mkdir(scheduleCwd);
+    await mkdir(join(agentDir, 'schedule'));
+    await writeFile(
+      join(agentDir, 'schedule', 'daily.md'),
+      `---\ncron: '0 9 * * *'\ncwd: ${scheduleCwd}\n---\nSay hello.\n`
+    );
+    const runEnv = await stubNono();
+    const launches = [
+      { args: ['run', agentDir, '--offline'], cwd: PKG_ROOT, network: { block: true } },
+      { args: ['schedule', 'run', agentDir, 'daily'], cwd: scheduleCwd, network }
+    ];
+    for (const launch of launches) {
+      const { stdout, stderr, exitCode } = await runCli(launch.args, runEnv);
+      expect(exitCode).toBe(0);
+      expect(stderr).toContain('unsupported keys ignored: unexpected');
+      expect(stderr).not.toContain('command_policies');
+      const profile = JSON.parse(stdout.replace('🔒 Sandbox Active\n', '')) as Record<string, unknown>;
+      expect(profile.command_policies).toEqual(commandPolicies);
+      expect(profile).not.toHaveProperty('unexpected');
+      expect(profile.network).toEqual(launch.network);
+      expect(profile.filesystem).toMatchObject({
+        read: expect.arrayContaining([agentDir, dataDir]),
+        allow: expect.arrayContaining([launch.cwd])
+      });
+    }
+  });
+
+  it('passes malformed nested rules to nono and propagates its rejection', async () => {
+    const commandPolicies = {
+      commands: { echo: { from: { session: { sandbox: {}, invocation_policy: { default: 'invalid' } } } } }
+    };
+    await writeFile(join(agentDir, 'sandbox', 'nono.json'), JSON.stringify({ command_policies: commandPolicies }));
+    const { stdout, stderr, exitCode } = await runCli(['run', agentDir, '--verbose'], await stubNono(23));
+    expect(exitCode).toBe(23);
+    expect(stderr.trim()).toBe('nono: invalid command policy');
+    expect(JSON.parse(stdout)).toHaveProperty('command_policies', commandPolicies);
   });
 
   it('prints the packages install plan on --dry-run when settings.json declares packages', async () => {

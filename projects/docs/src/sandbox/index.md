@@ -1,7 +1,7 @@
 ---
 {
   title: 'Sandbox',
-  description: 'Configure optional nono sandboxing, filesystem grants, and network policy.',
+  description: 'Configure the nono sandbox, including filesystem grants, network access, and command rules.',
   layout: 'index.11ty.js'
 }
 ---
@@ -76,6 +76,33 @@ Outbound network is **open by default within a sandboxed run**. A `network` bloc
 An `allow_domain` allowlist blocks localhost too, so an agent that talks to a local model must list `localhost`/`127.0.0.1` **and** open its port.
 
 CLI flags override the folder: `--offline` (full block) and repeatable `--allow-host <host>` (allowlist). Precedence is `--offline` > `--allow-host` > `sandbox/nono.json` > open. A network policy only means something inside the sandbox, so `--offline`/`--allow-host` imply it — either flag forces the sandbox on (same as passing `--sandbox`) unless `--no-sandbox` is passed explicitly, in which case cradle warns "network policy has no effect without the sandbox — pi runs with no network isolation (--sandbox to enforce it)" and nothing is enforced. cradle doesn't echo the resolved posture itself: run with `--verbose` to drop nono's `--silent` flag and see its own capabilities banner (grants + network mode). nono **fails closed** — a malformed `network` key, or a platform that can't enforce proxy filtering, makes the run refuse to start rather than silently ship an unenforced allowlist.
+
+### Command policies
+
+Set `command_policies` in `sandbox/nono.json` to configure nono's command mediation. Cradle copies the object, including nested rules and their order, into the generated profile for interactive and scheduled launches. The installed nono validates and enforces the rules. If it rejects the profile, the launch fails.
+
+```json
+{
+  "command_policies": {
+    "commands": {
+      "echo": {
+        "executable": "/bin/echo",
+        "from": {
+          "session": {
+            "sandbox": {},
+            "invocation_policy": {
+              "default": "deny",
+              "allow": [{ "argv": { "exact": ["hello"] } }]
+            }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+This allows the mediated `echo hello` invocation from the sandbox session and denies other arguments. Run `nono profile guide` and `nono profile schema` for the syntax supported by your installed version. This example was validated with nono 0.83.0.
 
 ### macOS Seatbelt escape hatch
 
