@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, it, expect } from 'bun:test';
-import { exists, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { exists, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
+import { SESSION_WORKSPACE_EXTENSION_FILE } from '../agent/extensions/session-workspace.js';
 import { composeArgv } from '../agent/launch.js';
-import { stateDirFor } from '../agent/state.js';
+import { stateDirFor, stateRootFor } from '../agent/state.js';
 import { createWhichStub } from '../util/which.js';
 import { materializeRun, planRun } from './run.js';
 
@@ -16,7 +17,7 @@ beforeEach(async () => {
   process.env.CRADLE_STATE_DIR = join(root, 'state');
   await mkdir(agentDir, { recursive: true });
   await writeFile(join(agentDir, 'APPEND_SYSTEM.md'), '# Role\n', 'utf8');
-  await addFile('sandbox/nono.json', '{}');
+  await addFile('nono.json', '{}');
 });
 afterEach(async () => {
   delete process.env.CRADLE_STATE_DIR;
@@ -37,7 +38,7 @@ const agentBrowserNonoFallbackFile = 'agent-browser-nono-fallback.ts';
 describe('planRun', () => {
   it('should compose a sandboxed plan with the resolved nono, including --silent by default', async () => {
     const plan = await planRun({ dir: agentDir }, deps);
-    const stateDir = stateDirFor(agentDir, '/home/u');
+    const stateDir = stateDirFor(agentDir, stateRootFor('/home/u'));
     const profilePath = join(stateDir, 'nono-profile.json');
     expect(composeArgv(plan.launch)[0]).toBe('/shims/nono');
     // Grants live in the profile now; the wrapper just points nono at it.
@@ -49,25 +50,25 @@ describe('planRun', () => {
     expect(plan.launch.extensionsDir).toBe(join(stateDir, 'extensions'));
     expect(plan.launch.sessionsDir).toBe(join(stateDir, 'sessions'));
     expect(plan.launch.miseCacheDir).toBe(join(stateDir, 'mise-cache'));
-    expect(relFiles(plan)).toEqual([agentBrowserNonoFallbackFile]);
+    expect(relFiles(plan)).toEqual([SESSION_WORKSPACE_EXTENSION_FILE, agentBrowserNonoFallbackFile]);
     expect(composeArgv(plan.launch)).toContain(join(plan.launch.extensionsDir, agentBrowserNonoFallbackFile));
     expect(plan.profile?.path).toBe(profilePath);
     expect(JSON.parse(plan.profile?.content ?? '{}').extends).toBe('default');
     expect(plan.dryRun).toBe(false);
   });
 
-  it('should run unsandboxed and warn when sandbox/nono.json is absent', async () => {
-    await rm(join(agentDir, 'sandbox'), { recursive: true });
+  it('should run unsandboxed and warn when nono.json is absent', async () => {
+    await rm(join(agentDir, 'nono.json'));
     const plan = await planRun({ dir: agentDir }, { ...deps, which: createWhichStub({ pi: '/shims/pi' }) });
     expect(composeArgv(plan.launch)[0]).toBe('/shims/pi');
     expect(plan.profile).toBeNull();
-    expect(relFiles(plan)).toEqual([]);
-    expect(plan.warnings.join('\n')).toContain('sandbox/nono.json not found');
+    expect(relFiles(plan)).toEqual([SESSION_WORKSPACE_EXTENSION_FILE]);
+    expect(plan.warnings.join('\n')).toContain('nono.json not found');
   });
 
   it('should omit --silent when verbose is true', async () => {
     const plan = await planRun({ dir: agentDir, verbose: true }, deps);
-    const stateDir = stateDirFor(agentDir, '/home/u');
+    const stateDir = stateDirFor(agentDir, stateRootFor('/home/u'));
     const profilePath = join(stateDir, 'nono-profile.json');
     expect(composeArgv(plan.launch).slice(0, 4)).toEqual(['/shims/nono', 'run', '--profile', profilePath]);
     expect(composeArgv(plan.launch)).not.toContain('--silent');
@@ -116,7 +117,7 @@ describe('planRun', () => {
   it('should emit the providers extension only when the agent defines models.json', async () => {
     await addFile('models.json', JSON.stringify({ providers: { ollama: { baseUrl: 'http://x/v1' } } }));
     const plan = await planRun({ dir: agentDir }, deps);
-    expect(relFiles(plan)).toEqual(['providers.ts', agentBrowserNonoFallbackFile]);
+    expect(relFiles(plan)).toEqual([SESSION_WORKSPACE_EXTENSION_FILE, 'providers.ts', agentBrowserNonoFallbackFile]);
     expect(composeArgv(plan.launch)).toContain(join(plan.launch.extensionsDir, 'providers.ts'));
   });
 
@@ -141,7 +142,7 @@ describe('planRun', () => {
   it('should pass agent extensions/ files straight through after the sandbox fallback', async () => {
     await addFile('extensions/flip.ts', 'export default function () {};\n');
     const plan = await planRun({ dir: agentDir }, deps);
-    expect(relFiles(plan)).toEqual([agentBrowserNonoFallbackFile]);
+    expect(relFiles(plan)).toEqual([SESSION_WORKSPACE_EXTENSION_FILE, agentBrowserNonoFallbackFile]);
     const argv = composeArgv(plan.launch);
     expect(argv.indexOf(join(plan.launch.extensionsDir, agentBrowserNonoFallbackFile))).toBeLessThan(
       argv.indexOf(join(agentDir, 'extensions', 'flip.ts'))
@@ -152,10 +153,7 @@ describe('planRun', () => {
     JSON.parse(plan.profile?.content ?? '{}').network;
 
   it('should bake the folder network block into the generated profile, canonical keys', async () => {
-    await addFile(
-      'sandbox/nono.json',
-      JSON.stringify({ network: { allow_domain: ['api.example.com'], open_port: [11434] } })
-    );
+    await addFile('nono.json', JSON.stringify({ network: { allow_domain: ['api.example.com'], open_port: [11434] } }));
     const plan = await planRun({ dir: agentDir }, deps);
     expect(profileNetwork(plan)).toEqual({ allow_domain: ['api.example.com'], open_port: [11434] });
     // Network no longer rides as a flag.
@@ -168,7 +166,7 @@ describe('planRun', () => {
   });
 
   it('should resolve network precedence as --offline > --allow-host > folder > open', async () => {
-    await addFile('sandbox/nono.json', JSON.stringify({ network: { allow_domain: ['folder.example'] } }));
+    await addFile('nono.json', JSON.stringify({ network: { allow_domain: ['folder.example'] } }));
     // Folder wins with no flags.
     expect(profileNetwork(await planRun({ dir: agentDir }, deps))).toEqual({ allow_domain: ['folder.example'] });
     // --allow-host overrides the folder allowlist.
@@ -192,14 +190,14 @@ describe('planRun', () => {
   });
 
   it('should fall back to the folder network when every --allow-host entry is blank', async () => {
-    await addFile('sandbox/nono.json', JSON.stringify({ network: { allow_domain: ['folder.example'] } }));
+    await addFile('nono.json', JSON.stringify({ network: { allow_domain: ['folder.example'] } }));
     const plan = await planRun({ dir: agentDir, allowHost: ['   '] }, deps);
     expect(profileNetwork(plan)).toEqual({ allow_domain: ['folder.example'] });
     expect(plan.warnings.join('\n')).toContain('--allow-host entries must be non-empty — blanks ignored');
   });
 
   it('should bake the network posture into the profile, disclosed by nono not cradle', async () => {
-    await addFile('sandbox/nono.json', JSON.stringify({ network: { allow_domain: ['api.example.com', 'localhost'] } }));
+    await addFile('nono.json', JSON.stringify({ network: { allow_domain: ['api.example.com', 'localhost'] } }));
     const sandboxed = await planRun({ dir: agentDir }, deps);
     expect(JSON.parse(sandboxed.profile?.content ?? '{}').network).toEqual({
       allow_domain: ['api.example.com', 'localhost']
@@ -217,7 +215,7 @@ describe('planRun', () => {
     const plan = await planRun({ dir: agentDir, offline: true, noSandbox: true }, { ...deps, which });
     expect(plan.warnings.join('\n')).toContain('network policy has no effect without the sandbox');
     // A merely-permissive posture (ports only) does NOT trigger the warning.
-    await addFile('sandbox/nono.json', JSON.stringify({ network: { open_port: [8080] } }));
+    await addFile('nono.json', JSON.stringify({ network: { open_port: [8080] } }));
     const permissive = await planRun({ dir: agentDir, noSandbox: true }, { ...deps, which });
     expect(permissive.warnings.join('\n')).not.toContain('network policy has no effect');
   });
@@ -231,7 +229,7 @@ describe('planRun', () => {
 
   it('should bake the agent filesystem grants into the profile, disclosed by nono not cradle', async () => {
     await addFile(
-      'sandbox/nono.json',
+      'nono.json',
       JSON.stringify({
         filesystem: {
           read: ['~/data'],
@@ -249,7 +247,7 @@ describe('planRun', () => {
 
   it('should bake the agent seatbelt rules into the profile', async () => {
     const rules = ['(allow mach-register)', '(allow iokit-open)'];
-    await addFile('sandbox/nono.json', JSON.stringify({ unsafe_macos_seatbelt_rules: rules }));
+    await addFile('nono.json', JSON.stringify({ unsafe_macos_seatbelt_rules: rules }));
     const sandboxed = await planRun({ dir: agentDir }, deps);
     // Rules land after the base rules in the generated profile (last-match-wins).
     const profileRules = JSON.parse(sandboxed.profile?.content ?? '{}').unsafe_macos_seatbelt_rules;
@@ -260,17 +258,17 @@ describe('planRun', () => {
   });
 
   it('should honor a folder sandbox opt-out with a loud warning and no nono requirement', async () => {
-    await addFile('sandbox/nono.json', JSON.stringify({ sandbox: false }));
+    await addFile('nono.json', JSON.stringify({ sandbox: false }));
     // Only pi on PATH — nono must not be required when the folder opts out.
     const which = createWhichStub({ pi: '/shims/pi' });
     const plan = await planRun({ dir: agentDir }, { ...deps, which });
     expect(composeArgv(plan.launch)[0]).toBe('/shims/pi');
     expect(plan.profile).toBeNull();
-    expect(plan.warnings.join('\n')).toContain('sandbox disabled by sandbox/nono.json');
+    expect(plan.warnings.join('\n')).toContain('sandbox disabled by nono.json');
   });
 
   it('should let an explicit --sandbox override the folder opt-out, without the opt-out warning', async () => {
-    await addFile('sandbox/nono.json', JSON.stringify({ sandbox: false, filesystem: { allow: ['~/scratch'] } }));
+    await addFile('nono.json', JSON.stringify({ sandbox: false, filesystem: { allow: ['~/scratch'] } }));
     const plan = await planRun({ dir: agentDir, noSandbox: false }, deps);
     expect(composeArgv(plan.launch)[0]).toBe('/shims/nono');
     expect(plan.profile).not.toBeNull();
@@ -280,30 +278,30 @@ describe('planRun', () => {
   });
 
   it('should not warn about the folder opt-out when --no-sandbox was the user’s own choice', async () => {
-    await addFile('sandbox/nono.json', JSON.stringify({ sandbox: false }));
+    await addFile('nono.json', JSON.stringify({ sandbox: false }));
     const which = createWhichStub({ pi: '/shims/pi' });
     const plan = await planRun({ dir: agentDir, noSandbox: true }, { ...deps, which });
     expect(composeArgv(plan.launch)[0]).toBe('/shims/pi');
     expect(plan.warnings.join('\n')).not.toContain('sandbox disabled');
   });
 
-  it('should force sandboxing on with --sandbox when sandbox/nono.json is absent', async () => {
-    await rm(join(agentDir, 'sandbox'), { recursive: true });
+  it('should force sandboxing on with --sandbox when nono.json is absent', async () => {
+    await rm(join(agentDir, 'nono.json'));
     const plan = await planRun({ dir: agentDir, noSandbox: false }, deps);
     expect(composeArgv(plan.launch)[0]).toBe('/shims/nono');
     expect(plan.profile).not.toBeNull();
   });
 
-  it('should force sandboxing on with --offline when sandbox/nono.json is absent', async () => {
-    await rm(join(agentDir, 'sandbox'), { recursive: true });
+  it('should force sandboxing on with --offline when nono.json is absent', async () => {
+    await rm(join(agentDir, 'nono.json'));
     const plan = await planRun({ dir: agentDir, offline: true }, deps);
     expect(composeArgv(plan.launch)[0]).toBe('/shims/nono');
     expect(JSON.parse(plan.profile?.content ?? '{}').network).toMatchObject({ block: true });
     expect(plan.warnings.join('\n')).toContain('sandbox forced on to enforce the requested network policy');
   });
 
-  it('should force sandboxing on with --allow-host when sandbox/nono.json is absent', async () => {
-    await rm(join(agentDir, 'sandbox'), { recursive: true });
+  it('should force sandboxing on with --allow-host when nono.json is absent', async () => {
+    await rm(join(agentDir, 'nono.json'));
     const plan = await planRun({ dir: agentDir, allowHost: ['registry.npmjs.org'] }, deps);
     expect(composeArgv(plan.launch)[0]).toBe('/shims/nono');
     expect(JSON.parse(plan.profile?.content ?? '{}').network.allow_domain).toContain('registry.npmjs.org');
@@ -311,12 +309,12 @@ describe('planRun', () => {
   });
 
   it('should force sandboxing on with --offline even when the folder opts out, citing the opt-out reason', async () => {
-    await addFile('sandbox/nono.json', JSON.stringify({ sandbox: false }));
+    await addFile('nono.json', JSON.stringify({ sandbox: false }));
     const plan = await planRun({ dir: agentDir, offline: true }, deps);
     expect(composeArgv(plan.launch)[0]).toBe('/shims/nono');
     expect(JSON.parse(plan.profile?.content ?? '{}').network).toMatchObject({ block: true });
     expect(plan.warnings.join('\n')).toContain(
-      'sandbox disabled by sandbox/nono.json — sandbox forced on to enforce the requested network policy'
+      'sandbox disabled by nono.json — sandbox forced on to enforce the requested network policy'
     );
   });
 
@@ -327,12 +325,6 @@ describe('planRun', () => {
     expect(plan.warnings.join('\n')).toContain('network policy has no effect without the sandbox');
   });
 
-  it('should keep the sandbox/ has no nono.json loader warning even when --sandbox is explicit', async () => {
-    await rm(join(agentDir, 'sandbox', 'nono.json'));
-    const plan = await planRun({ dir: agentDir, noSandbox: false }, deps);
-    expect(plan.warnings.join('\n')).toContain('sandbox/ has no nono.json');
-  });
-
   it('should leave packages null when the folder declares none', async () => {
     const plan = await planRun({ dir: agentDir }, deps);
     expect(plan.packages).toBeNull();
@@ -341,7 +333,7 @@ describe('planRun', () => {
   it('should build a packages plan when settings.json declares packages', async () => {
     await addFile('settings.json', JSON.stringify({ packages: ['npm:pi-example-tool@0.13.0'] }));
     const plan = await planRun({ dir: agentDir }, deps);
-    const stateDir = stateDirFor(agentDir, '/home/u');
+    const stateDir = stateDirFor(agentDir, stateRootFor('/home/u'));
     expect(plan.packages?.npmDir).toBe(join(stateDir, 'npm'));
     expect(plan.packages?.specs).toEqual([{ name: 'pi-example-tool', version: '0.13.0' }]);
     expect(plan.packages?.installCommand).toEqual(['npm', 'install', '--ignore-scripts']);
@@ -363,12 +355,12 @@ describe('planRun', () => {
   });
 });
 
-describe('planRun alias resolution', () => {
-  async function writeAliasSettings(aliasHome: string, name: string, path: string, cwd?: string): Promise<void> {
-    await mkdir(join(aliasHome, '.cradle'), { recursive: true });
-    await writeFile(join(aliasHome, '.cradle', 'settings.json'), JSON.stringify({ agents: { [name]: { path, cwd } } }));
-  }
+async function writeAliasSettings(aliasHome: string, name: string, path: string, cwd?: string): Promise<void> {
+  await mkdir(join(aliasHome, '.cradle'), { recursive: true });
+  await writeFile(join(aliasHome, '.cradle', 'settings.json'), JSON.stringify({ agents: { [name]: { path, cwd } } }));
+}
 
+describe('planRun alias resolution', () => {
   it('should resolve a bare alias name to the same plan as the absolute-path form', async () => {
     const aliasHome = await mkdtemp(join(tmpdir(), 'cradle-alias-home-'));
     await writeAliasSettings(aliasHome, 'my-agent', agentDir);
@@ -412,21 +404,6 @@ describe('planRun alias resolution', () => {
     await expect(planRun({ dir: 'my-agent' }, { ...deps, home: aliasHome })).rejects.toThrow(
       `Alias "my-agent" cwd is not a directory: ${file}`
     );
-  });
-
-  it('should let a schedule cwd override the alias cwd', async () => {
-    const aliasHome = join(root, 'home');
-    const target = join(root, 'project');
-    await writeAliasSettings(aliasHome, 'my-agent', agentDir, target);
-    const scheduleCwd = join(root, 'scheduled-project');
-    expect(await exists(target)).toBe(false);
-    await mkdir(scheduleCwd);
-    await addFile('schedule/daily.md', `---\ncron: '0 9 * * *'\ncwd: ${scheduleCwd}\n---\nReport.\n`);
-    const plan = await planRun({ dir: 'my-agent', schedule: 'daily' }, { ...deps, home: aliasHome });
-    expect(plan.cwd).toBe(scheduleCwd);
-    const profile = JSON.parse(plan.profile?.content ?? '{}') as { filesystem: { allow: string[] } };
-    expect(profile.filesystem.allow).toContain(scheduleCwd);
-    expect(profile.filesystem.allow).not.toContain(target);
   });
 
   it('should surface the shadow warning in plan.warnings when a same-named cwd directory also exists', async () => {
@@ -575,23 +552,23 @@ describe('materializeRun', () => {
     // Assert the on-disk file, not the in-memory plan.files, so a write-time
     // transform would fail here.
     expect((await readdir(plan.launch.extensionsDir)).sort()).toEqual(
-      [agentBrowserNonoFallbackFile, 'providers.ts'].sort()
+      [agentBrowserNonoFallbackFile, 'providers.ts', SESSION_WORKSPACE_EXTENSION_FILE].sort()
     );
     expect(await readFile(join(plan.launch.extensionsDir, 'providers.ts'), 'utf8')).toContain('registerProvider');
     expect(await readFile(join(plan.launch.extensionsDir, agentBrowserNonoFallbackFile), 'utf8')).toContain(
       'AGENT_BROWSER_PROXY'
     );
-    expect(await readdir(plan.launch.sessionsDir)).toEqual([]);
+    expect(await readdir(join(plan.launch.stateDir, 'sessions'))).toEqual([]);
   });
 
-  it('should write no extensions dir when an unsandboxed agent declares nothing generated', async () => {
+  it('writes the workspace extension for an otherwise bare unsandboxed agent', async () => {
     const plan = await planRun(
       { dir: agentDir, noSandbox: true },
       { ...deps, which: createWhichStub({ pi: '/shims/pi' }) }
     );
     await materializeRun(plan);
-    expect(await exists(plan.launch.extensionsDir)).toBe(false);
-    expect(await readdir(plan.launch.sessionsDir)).toEqual([]);
+    expect(await readdir(plan.launch.extensionsDir)).toEqual([SESSION_WORKSPACE_EXTENSION_FILE]);
+    expect(await readdir(join(plan.launch.stateDir, 'sessions'))).toEqual([]);
   });
 
   it('should clean stale generated extensions but never touch sessions', async () => {
@@ -599,12 +576,13 @@ describe('materializeRun', () => {
     const plan = await planRun({ dir: agentDir }, deps);
     await materializeRun(plan);
     await writeFile(join(plan.launch.extensionsDir, 'stale.ts'), 'old', 'utf8');
-    await writeFile(join(plan.launch.sessionsDir, 'session.jsonl'), '{}', 'utf8');
+    const sessionFile = join(plan.launch.stateDir, 'sessions', 'session.jsonl');
+    await writeFile(sessionFile, '{}', 'utf8');
     await materializeRun(plan);
     expect((await readdir(plan.launch.extensionsDir)).sort()).toEqual(
-      [agentBrowserNonoFallbackFile, 'providers.ts'].sort()
+      [agentBrowserNonoFallbackFile, 'providers.ts', SESSION_WORKSPACE_EXTENSION_FILE].sort()
     );
-    expect(await readFile(join(plan.launch.sessionsDir, 'session.jsonl'), 'utf8')).toBe('{}');
+    expect(await readFile(sessionFile, 'utf8')).toBe('{}');
   });
 
   it('should be idempotent across repeated runs', async () => {
@@ -613,13 +591,13 @@ describe('materializeRun', () => {
     await materializeRun(plan);
     await materializeRun(plan);
     expect((await readdir(plan.launch.extensionsDir)).sort()).toEqual(
-      [agentBrowserNonoFallbackFile, 'providers.ts'].sort()
+      [agentBrowserNonoFallbackFile, 'providers.ts', SESSION_WORKSPACE_EXTENSION_FILE].sort()
     );
   });
 
   it('should write the generated per-agent profile into the state dir on a sandboxed run', async () => {
     await addFile(
-      'sandbox/nono.json',
+      'nono.json',
       JSON.stringify({
         filesystem: {
           allow: ['~/.agent-browser'],
@@ -629,7 +607,7 @@ describe('materializeRun', () => {
     );
     const plan = await planRun({ dir: agentDir }, deps);
     await materializeRun(plan);
-    const stateDir = stateDirFor(agentDir, '/home/u');
+    const stateDir = stateDirFor(agentDir, stateRootFor('/home/u'));
     const written = JSON.parse(await readFile(join(stateDir, 'nono-profile.json'), 'utf8'));
     expect(written.extends).toBe('default');
     expect(written.filesystem.allow).toContain('/home/u/.agent-browser');
@@ -642,7 +620,7 @@ describe('materializeRun', () => {
     const plan = await planRun({ dir: agentDir, noSandbox: true }, { ...deps, which });
     await materializeRun(plan);
     // materializeRun created the state and sessions dirs but no profile.
-    expect(await readdir(stateDirFor(agentDir, '/home/u'))).not.toContain('nono-profile.json');
+    expect(await readdir(stateDirFor(agentDir, stateRootFor('/home/u')))).not.toContain('nono-profile.json');
   });
 
   it('should throw a named error when the extensions dir cannot be written', async () => {
@@ -661,7 +639,9 @@ describe('materializeRun', () => {
     const redirected = { ...plan, launch: { ...plan.launch, extensionsDir, sessionsDir } };
     const result = await materializeRun(redirected);
     // One source for both halves: the directories materializeRun writes are the ones the argv names.
-    expect((await readdir(extensionsDir)).sort()).toEqual([agentBrowserNonoFallbackFile, 'providers.ts'].sort());
+    expect((await readdir(extensionsDir)).sort()).toEqual(
+      [agentBrowserNonoFallbackFile, 'providers.ts', SESSION_WORKSPACE_EXTENSION_FILE].sort()
+    );
     expect(result.argv).toContain(join(extensionsDir, 'providers.ts'));
     expect(result.argv).toContain(join(extensionsDir, agentBrowserNonoFallbackFile));
     expect(result.argv[result.argv.indexOf('--session-dir') + 1]).toBe(sessionsDir);
@@ -732,7 +712,7 @@ describe('planRun linked git dir', () => {
   it('should grant only cwd + state dir + base entries when cwd has no linked git dir', async () => {
     const plainCwd = join(cwdRoot, 'plain');
     await mkdir(plainCwd, { recursive: true });
-    const stateDir = stateDirFor(agentDir, '/home/u');
+    const stateDir = stateDirFor(agentDir, stateRootFor('/home/u'));
     const plan = await planRun({ dir: agentDir }, { ...deps, cwd: plainCwd });
     expect(JSON.parse(plan.profile?.content ?? '{}').filesystem.allow).toEqual(['$HOME/.pi/agent', plainCwd, stateDir]);
   });
@@ -750,35 +730,42 @@ describe('provider configuration', () => {
   });
 });
 
-describe('planRun --schedule', () => {
-  let scheduleWorkDir: string;
+describe('planRun for task runs', () => {
   const unsandboxedDeps = { ...deps, which: createWhichStub({ pi: '/shims/pi' }) };
 
   beforeEach(async () => {
-    scheduleWorkDir = join(root, 'schedule-work');
-    await mkdir(scheduleWorkDir, { recursive: true });
     await addFile(
-      'schedule/nightly.md',
-      [
-        '---',
-        'name: Nightly report',
-        `cwd: ${scheduleWorkDir}`,
-        "cron: '0 9 * * *'",
-        '---',
-        '',
-        'Summarize yesterday.',
-        ''
-      ].join('\n')
+      'tasks/nightly.md',
+      ['---', 'name: Nightly report', "cron: '0 9 * * *'", '---', '', 'Summarize yesterday.', ''].join('\n')
     );
   });
 
-  it('should resolve the schedule cwd and append the headless invocation after user passthrough', async () => {
+  it('grants the launch cwd even when the alias declares another directory', async () => {
+    const home = join(root, 'alias-home');
+    const aliasCwd = join(root, 'alias-project');
+    await writeAliasSettings(home, 'assistant', agentDir, aliasCwd);
+    const stateDir = stateDirFor(agentDir, stateRootFor(home));
+    const plan = await planRun({ dir: 'assistant', task: 'nightly', dryRun: true }, { ...deps, home });
+    expect(plan.cwd).toBe(deps.cwd);
+    expect(plan.warnings).toEqual([]);
+    expect(await exists(stateDir)).toBe(false);
+    expect(JSON.parse(plan.profile?.content ?? '{}')).toHaveProperty('filesystem.allow', [
+      '$HOME/.pi/agent',
+      deps.cwd,
+      stateDir
+    ]);
+  });
+
+  it('keeps the launch cwd and appends the headless invocation after user passthrough', async () => {
     const plan = await planRun(
-      { dir: agentDir, schedule: 'nightly', noSandbox: true, passthrough: ['--foo'] },
+      { dir: agentDir, task: 'nightly', noSandbox: true, passthrough: ['--foo'] },
       unsandboxedDeps
     );
-    expect(plan.cwd).toBe(scheduleWorkDir);
+    expect(plan.cwd).toBe(deps.cwd);
     const argv = composeArgv(plan.launch);
+    expect(argv).not.toContain('--no-session');
+    expect(argv[argv.indexOf('--session-dir') + 1]).toBe(join(plan.launch.stateDir, 'tasks', 'nightly', 'sessions'));
+    expect(argv).not.toContain('--no-context-files');
     const tailIndex = argv.indexOf('--foo');
     expect(argv.slice(tailIndex)).toEqual([
       '--foo',
@@ -791,44 +778,97 @@ describe('planRun --schedule', () => {
     ]);
   });
 
-  it('should default cwd to deps.cwd when no --schedule is passed', async () => {
+  it('should default cwd to deps.cwd for a regular run', async () => {
     const plan = await planRun({ dir: agentDir, noSandbox: true }, unsandboxedDeps);
     expect(plan.cwd).toBe('/work');
   });
 
-  it('should throw naming the folder when schedule/ is absent', async () => {
-    await rm(join(agentDir, 'schedule'), { recursive: true, force: true });
-    await expect(planRun({ dir: agentDir, schedule: 'nightly', noSandbox: true }, unsandboxedDeps)).rejects.toThrow(
-      `No schedule/ directory in ${agentDir}`
+  it('should throw naming the folder when tasks/ is absent', async () => {
+    await rm(join(agentDir, 'tasks'), { recursive: true, force: true });
+    await expect(planRun({ dir: agentDir, task: 'nightly', noSandbox: true }, unsandboxedDeps)).rejects.toThrow(
+      `No tasks/ directory in ${agentDir}`
     );
   });
 
   it('should throw naming the requested slug and listing the available ones when unknown', async () => {
-    await expect(planRun({ dir: agentDir, schedule: 'nope', noSandbox: true }, unsandboxedDeps)).rejects.toThrow(
-      'Unknown schedule "nope" (available: nightly)'
+    await expect(planRun({ dir: agentDir, task: 'nope', noSandbox: true }, unsandboxedDeps)).rejects.toThrow(
+      'Unknown task "nope" (available: nightly)'
     );
   });
 
-  it('should warn (not throw) when the schedule cwd does not exist on disk', async () => {
-    await addFile(
-      'schedule/broken.md',
-      [
-        '---',
-        'name: Broken',
-        'cwd: /nonexistent/path/for/cradle-schedule-tests',
-        "cron: '0 9 * * *'",
-        '---',
-        '',
-        'Do the thing.',
-        ''
-      ].join('\n')
-    );
-    const plan = await planRun({ dir: agentDir, schedule: 'broken', noSandbox: true }, unsandboxedDeps);
-    expect(plan.warnings.join('\n')).toContain('cwd does not exist: /nonexistent/path/for/cradle-schedule-tests');
+  it('does not require timer installation or existing agent state', async () => {
+    const plan = await planRun({ dir: agentDir, task: 'nightly', noSandbox: true }, unsandboxedDeps);
+    expect(await exists(plan.launch.stateDir)).toBe(false);
+    expect(plan.warnings).toEqual([]);
   });
 
-  it('should not warn when the schedule cwd exists', async () => {
-    const plan = await planRun({ dir: agentDir, schedule: 'nightly', noSandbox: true }, unsandboxedDeps);
-    expect(plan.warnings.join('\n')).not.toContain('cwd does not exist');
+  it('resolves relative state roots against the injected launch cwd for both launch modes', async () => {
+    process.env.CRADLE_STATE_DIR = 'relative-state';
+    const runtime = { ...unsandboxedDeps, cwd: root };
+    const regular = await planRun({ dir: agentDir, noSandbox: true }, runtime);
+    const task = await planRun({ dir: agentDir, task: 'nightly', noSandbox: true }, runtime);
+    const state = stateDirFor(agentDir, join(root, 'relative-state'));
+    expect(regular.launch.sessionsDir).toBe(join(state, 'sessions'));
+    expect(task.launch.sessionsDir).toBe(join(state, 'tasks', 'nightly', 'sessions'));
+    const workspace = (plan: typeof regular) => plan.files.find(file => file.rel === SESSION_WORKSPACE_EXTENSION_FILE);
+    expect(workspace(task)).toEqual(workspace(regular));
+    expect(workspace(task)?.content).toContain('getSessionDir()');
+  });
+
+  it('skips context files from inside state, including through a symlink, and loads them from a sibling cwd', async () => {
+    const stateDir = stateDirFor(agentDir, stateRootFor(deps.home));
+    const work = join(stateDir, 'tasks', 'nightly', 'work');
+    const alternate = join(root, 'work-link');
+    await mkdir(work, { recursive: true });
+    await symlink(work, alternate, 'dir');
+    const flags = { dir: agentDir, noSandbox: true };
+    const fromWork = await planRun({ ...flags, task: 'nightly' }, { ...unsandboxedDeps, cwd: work });
+    const fromSymlink = await planRun(flags, { ...unsandboxedDeps, cwd: alternate });
+    const fromSibling = await planRun(
+      { ...flags, task: 'nightly' },
+      { ...unsandboxedDeps, cwd: `${stateDir}-project` }
+    );
+    expect(composeArgv(fromWork.launch)).toContain('--no-context-files');
+    expect(composeArgv(fromSymlink.launch)).toContain('--no-context-files');
+    expect(composeArgv(fromSibling.launch)).not.toContain('--no-context-files');
+  });
+
+  it('prunes only old entries in the active task sessions directory', async () => {
+    const plan = await planRun({ dir: agentDir, task: 'nightly', noSandbox: true }, unsandboxedDeps);
+    const { stateDir, sessionsDir } = plan.launch;
+    const old = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+    const oldTranscript = join(sessionsDir, 'old.jsonl');
+    const oldScratch = join(sessionsDir, 'old-session');
+    const freshTranscript = join(sessionsDir, 'fresh.jsonl');
+    const preserved = [
+      join(stateDir, 'sessions', 'interactive.jsonl'),
+      join(stateDir, 'tasks', 'another', 'sessions', 'other.jsonl'),
+      join(stateDir, 'tasks', 'nightly', 'work', 'output.txt'),
+      join(stateDir, 'tasks', 'nightly.log')
+    ];
+    for (const path of [...preserved, oldTranscript, join(oldScratch, 'tmp', 'scratch.txt'), freshTranscript]) {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, 'data');
+      if (path !== freshTranscript) await utimes(path, old, old);
+    }
+    await utimes(oldScratch, old, old);
+    await materializeRun(plan);
+    expect(await readdir(sessionsDir)).toEqual(['fresh.jsonl']);
+    for (const path of preserved) expect(await readFile(path, 'utf8')).toBe('data');
+  });
+
+  it('refuses to prune when task storage points at interactive sessions', async () => {
+    const plan = await planRun({ dir: agentDir, task: 'nightly', noSandbox: true }, unsandboxedDeps);
+    const interactive = join(plan.launch.stateDir, 'sessions');
+    await mkdir(interactive, { recursive: true });
+    await mkdir(dirname(plan.launch.sessionsDir), { recursive: true });
+    await symlink(interactive, plan.launch.sessionsDir, 'dir');
+    await expect(materializeRun(plan)).rejects.toThrow('Cannot prune task sessions through a symlink');
+  });
+
+  it.each(['--continue', '--session-dir', '--no-session'])('rejects a conflicting Pi task flag %s', async flag => {
+    await expect(
+      planRun({ dir: agentDir, task: 'nightly', noSandbox: true, passthrough: [flag] }, unsandboxedDeps)
+    ).rejects.toThrow('Task runs manage their own sessions');
   });
 });

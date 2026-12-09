@@ -8,7 +8,7 @@
 
 # Aliases
 
-`cradle run <ref>` and `cradle schedule <action> <ref>` both accept a bare name instead of a path. A bare name is looked up in a global name → folder map at `~/.cradle/settings.json`, so agents you keep far from any project don't need a full path from every working directory:
+`cradle run <ref>` and `cradle task <action> <ref>` both accept a bare name instead of a path. A bare name is looked up in a global name → folder map at `~/.cradle/settings.json`, so agents you keep far from any project don't need a full path from every working directory:
 
 ```json
 {
@@ -29,7 +29,7 @@ With that in place, `cradle run my-agent` works from anywhere and starts in `~/d
 
 A bare name is anything without a path separator that doesn't start with `.` or `~`. Anything already path-shaped skips the alias table entirely.
 
-The alias path resolves to an absolute path before the agent folder loads. `cradle run my-agent` and `cradle run ~/dev/agents/my-agent/` share the same state dir and agent ID, but only the named alias uses its configured `cwd`. The effective cwd is used for the pi process and the sandbox's read-write project grant or mount. A scheduled task's own `cwd` takes precedence over the alias default.
+The alias path resolves to an absolute path before the agent folder loads. `cradle run my-agent` and `cradle run ~/dev/agents/my-agent/` share the same state dir and agent ID, but only the named alias uses its configured `cwd`. The effective cwd is used for the pi process and the sandbox's read-write project grant or mount. Task runs started from a terminal use its cwd. Installed timers launch from the task's `work/` directory in agent state.
 
 ## Shadowing
 

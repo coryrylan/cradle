@@ -1,4 +1,4 @@
-// Composes the launchd LaunchAgent artifact for a scheduled agent run — the
+// Composes the launchd LaunchAgent artifact for a scheduled task — the
 // macOS half of the shared TimerPlan contract in `./timer.js`. Pure
 // composition, like `nono/profiles.ts`: no filesystem
 // writes, no `launchctl` spawning — that's the command layer's job.
@@ -6,11 +6,11 @@
 import { join } from 'node:path';
 
 import type { CronField, CronFields } from './cron.js';
-import type { TimerContext, TimerPlan } from './timer.js';
+import type { TimerContext, TimerIdentity, TimerNamespace, TimerPlan, TimerRemoval, TimerStep } from './timer.js';
 
 // A pathological cron expression (e.g. two near-full fields) expands to a
 // combinatorial number of StartCalendarInterval dicts; capping the product
-// keeps a bad schedule file from writing a multi-megabyte plist.
+// keeps a bad task file from writing a multi-megabyte plist.
 const MAX_CALENDAR_INTERVALS = 500;
 
 /** Thrown when a cron expression's constrained fields would expand past `MAX_CALENDAR_INTERVALS` dicts. */
@@ -25,7 +25,7 @@ export class LaunchdIntervalOverflowError extends Error {
 }
 
 // launchd loads no shell profile, so an inherited PATH cannot be assumed —
-// every directory a scheduled run might need pi/mise/homebrew tools from is
+// every directory a task run might need pi/mise/homebrew tools from is
 // listed explicitly.
 function composeLaunchdPath(home: string): string {
   return [
@@ -112,8 +112,8 @@ function xmlCalendarIntervalArray(dicts: readonly CalendarDict[], indent: string
 }
 
 function composeLaunchdPlist(context: TimerContext, label: string, dicts: readonly CalendarDict[]): string {
-  const { schedule, cradleBin, agentDir, logPath, home } = context;
-  const programArguments = [cradleBin, 'schedule', 'run', agentDir, schedule.slug];
+  const { task, cradleBin, agentDir, cwd, logPath, home, stateRoot } = context;
+  const programArguments = [cradleBin, 'task', 'run', agentDir, task.slug];
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
@@ -122,7 +122,7 @@ function composeLaunchdPlist(context: TimerContext, label: string, dicts: readon
     '  <key>ProgramArguments</key>',
     xmlStringArray(programArguments, '  '),
     '  <key>WorkingDirectory</key>',
-    `  ${xmlString(schedule.cwd)}`,
+    `  ${xmlString(cwd)}`,
     '  <key>StartCalendarInterval</key>',
     xmlCalendarIntervalArray(dicts, '  '),
     '  <key>StandardOutPath</key>',
@@ -133,6 +133,8 @@ function composeLaunchdPlist(context: TimerContext, label: string, dicts: readon
     '  <dict>',
     '    <key>PATH</key>',
     `    ${xmlString(composeLaunchdPath(home))}`,
+    '    <key>CRADLE_STATE_DIR</key>',
+    `    ${xmlString(stateRoot)}`,
     '  </dict>',
     '  <key>RunAtLoad</key>',
     '  <false/>',
@@ -146,32 +148,53 @@ function composeLaunchdPlist(context: TimerContext, label: string, dicts: readon
   ].join('\n');
 }
 
-function guiDomain(uid: number): string {
-  return `gui/${String(uid)}`;
+export function launchdTimerLocation({ home, agentId }: TimerNamespace): { dir: string; prefix: string } {
+  return { dir: join(home, 'Library', 'LaunchAgents'), prefix: `com.cradle.${agentId}.` };
+}
+
+export function hasLaunchdOwner(content: string, agentDir: string, slug: string): boolean {
+  const args = content.match(/<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/)?.[1];
+  const strings = args?.match(/<string>[^<]*<\/string>/g);
+  const expected = ['task', 'run', agentDir, slug].map(xmlString);
+  return strings?.length === 5 && expected.every((arg, index) => strings[index + 1] === arg);
+}
+
+function launchdTarget(identity: TimerIdentity, uid: number): { label: string; plistPath: string; domain: string } {
+  const { dir, prefix } = launchdTimerLocation(identity);
+  const label = prefix + identity.slug;
+  return {
+    label,
+    plistPath: join(dir, `${label}.plist`),
+    domain: `gui/${String(uid)}`
+  };
+}
+
+function bootout(domainTarget: string): TimerStep {
+  return { argv: ['launchctl', 'bootout', domainTarget], ignoreFailure: true };
+}
+
+export function composeLaunchdRemoval(identity: TimerIdentity, uid: number): TimerRemoval {
+  const { label, plistPath, domain } = launchdTarget(identity, uid);
+  return { paths: [plistPath], stopSteps: [bootout(`${domain}/${label}`)], reloadSteps: [] };
 }
 
 /**
- * Compose the LaunchAgent plist plus its `launchctl` install/remove steps. `dayOfMonth`/`dayOfWeek` are never both constrained (`parseCron`
+ * Compose the LaunchAgent plist plus its `launchctl` install steps. `dayOfMonth`/`dayOfWeek` are never both constrained (`parseCron`
  * rejects that combination), so the cartesian product below never needs to
  * reproduce cron's OR semantics between them.
  */
 export function composeLaunchdTimer(context: TimerContext, fields: CronFields): TimerPlan {
-  const label = `com.cradle.${context.agentId}.${context.schedule.slug}`;
-  const plistPath = join(context.home, 'Library', 'LaunchAgents', `${label}.plist`);
+  const { label, plistPath, domain } = launchdTarget({ ...context, slug: context.task.slug }, context.uid);
   const dicts = expandCalendarDicts(fields);
   const content = composeLaunchdPlist(context, label, dicts);
-  const domain = guiDomain(context.uid);
   const domainTarget = `${domain}/${label}`;
 
   return {
     files: [{ path: plistPath, content }],
     installSteps: [
-      // Nothing may be loaded yet on a first install — a bootout against an
-      // absent service is expected to fail, not a real error.
-      { argv: ['launchctl', 'bootout', domainTarget], ignoreFailure: true },
+      bootout(domainTarget),
       { argv: ['launchctl', 'bootstrap', domain, plistPath] },
       { argv: ['launchctl', 'enable', domainTarget] }
-    ],
-    removeSteps: [{ argv: ['launchctl', 'bootout', domainTarget], ignoreFailure: true }]
+    ]
   };
 }

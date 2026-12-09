@@ -2,13 +2,13 @@
 
 ![CI Build](https://github.com/coryrylan/cradle/actions/workflows/pull-request.yml/badge.svg)
 
-**A runtime for portable agents defined as folders.** `cradle run <dir>` launches the [pi](https://github.com/earendil-works/pi-mono) coding agent configured from an agent folder, with optional [nono](https://github.com/nolabs-ai/nono) sandboxing through `sandbox/nono.json`. One pi install, many agents, each described by its own directory.
+**A runtime for portable agents defined as folders.** `cradle run <dir>` launches the [pi](https://github.com/earendil-works/pi-mono) coding agent configured from an agent folder, with optional [nono](https://github.com/nolabs-ai/nono) sandboxing through `nono.json`. One pi install, many agents, each described by its own directory.
 
 The folder is static, portable, and committable; runtime state (generated extensions, session history, the generated sandbox profile) lives outside it under `~/.cradle/`. An agent folder is code — extensions run with the pi process's permissions — so treat a third-party folder like any repo you'd run.
 
 ```sh
 cradle doctor              # check pi (required), nono/mise (recommended) on PATH
-cradle run ./my-agent    # launch pi as this agent; sandboxed when sandbox/nono.json exists
+cradle run ./my-agent    # launch pi as this agent; sandboxed when nono.json exists
 cradle run ./my-agent --offline       # block all outbound network
 cradle run ./my-agent --dry-run       # print the write plan + command, do not spawn
 cradle run ./my-agent -- -p "prompt"  # everything after -- is forwarded to pi
@@ -41,8 +41,8 @@ my-agent/
   mcp.json           optional   pi-native MCP server definitions
   skills/            optional   markdown playbooks, loaded when relevant
   extensions/        optional   pi extensions: custom tools, commands, hooks
-  sandbox/           optional   sandbox posture (nono.json)
-  schedule/          optional   cron-driven scheduled runs
+  nono.json          optional   sandbox posture
+  tasks/             optional   headless prompts with optional cron timers
 ```
 
 `*` At least one of `SYSTEM.md` (replaces pi's default prompt) / `APPEND_SYSTEM.md` (appends to it) is required; a folder may ship both. Every supported file uses a pi-native or cross-tool-standard name, mirroring pi's own `~/.pi/agent/` layout — anything written for a personal pi config drops in unchanged. See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full folder-format spec and [`examples/`](./examples) for runnable agents:

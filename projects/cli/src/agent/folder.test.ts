@@ -66,7 +66,7 @@ describe('loadAgentFolder', () => {
     await addFile('models.json', JSON.stringify({ providers: { ollama: { baseUrl: 'http://localhost:11434/v1' } } }));
     await addFile('skills/echo/SKILL.md', '# Echo\n');
     await addFile('extensions/get-time/index.ts', 'export default function () {};\n');
-    await addFile('sandbox/nono.json', JSON.stringify({ network: { block: true }, filesystem: { read: ['~/data'] } }));
+    await addFile('nono.json', JSON.stringify({ network: { block: true }, filesystem: { read: ['~/data'] } }));
 
     const folder = await loadAgentFolder(dir);
     expect(folder.settings).toEqual({ defaultProvider: 'ollama', defaultModel: 'qwen', defaultThinkingLevel: 'low' });
@@ -426,64 +426,54 @@ describe('loadAgentFolder', () => {
     });
   });
 
-  describe('schedule/', () => {
-    it('should warn when schedules is not a directory', async () => {
+  describe('tasks/', () => {
+    it('should warn when tasks is not a directory', async () => {
       await appendSystemMd();
-      await addFile('schedule', '');
+      await addFile('tasks', '');
       const folder = await loadAgentFolder(dir);
-      expect(folder.scheduleDir).toBeNull();
-      expect(folder.warnings).toEqual(['schedule must be a directory — ignored']);
+      expect(folder.tasksDir).toBeNull();
+      expect(folder.warnings).toEqual(['tasks must be a directory — ignored']);
     });
 
     it('should honor a symlink to a directory (Dirent.isDirectory() does not follow symlinks)', async () => {
       await appendSystemMd();
-      await addOutsideFile('shared-schedule/standup.md', "---\ncron: '0 9 * * 1-5'\ncwd: ~/dev\n---\nDo it.\n");
-      await symlink(join(outside, 'shared-schedule'), join(dir, 'schedule'));
+      await addOutsideFile('shared-tasks/standup.md', "---\ncron: '0 9 * * 1-5'\ncwd: ~/dev\n---\nDo it.\n");
+      await symlink(join(outside, 'shared-tasks'), join(dir, 'tasks'));
       const folder = await loadAgentFolder(dir);
-      expect(folder.scheduleDir).toBe(join(dir, 'schedule'));
+      expect(folder.tasksDir).toBe(join(dir, 'tasks'));
       expect(folder.warnings).toEqual([]);
     });
 
-    it('should warn when schedules is a symlink to a file, not a directory', async () => {
+    it('should warn when tasks is a symlink to a file, not a directory', async () => {
       await appendSystemMd();
-      await addOutsideFile('schedules-target.txt', 'not a dir');
-      await symlink(join(outside, 'schedules-target.txt'), join(dir, 'schedule'));
+      await addOutsideFile('tasks-target.txt', 'not a dir');
+      await symlink(join(outside, 'tasks-target.txt'), join(dir, 'tasks'));
       const folder = await loadAgentFolder(dir);
-      expect(folder.scheduleDir).toBeNull();
-      expect(folder.warnings).toEqual(['schedule must be a directory — ignored']);
+      expect(folder.tasksDir).toBeNull();
+      expect(folder.warnings).toEqual(['tasks must be a directory — ignored']);
     });
 
-    it('should warn, not throw, when schedules is a broken symlink', async () => {
+    it('should warn, not throw, when tasks is a broken symlink', async () => {
       await appendSystemMd();
-      await symlink(join(dir, 'missing-schedules-target'), join(dir, 'schedule'));
+      await symlink(join(dir, 'missing-tasks-target'), join(dir, 'tasks'));
       const folder = await loadAgentFolder(dir);
-      expect(folder.scheduleDir).toBeNull();
-      expect(folder.warnings).toEqual(['schedule must be a directory — ignored']);
+      expect(folder.tasksDir).toBeNull();
+      expect(folder.warnings).toEqual(['tasks must be a directory — ignored']);
     });
 
     it('should be null when absent', async () => {
       await appendSystemMd();
       const folder = await loadAgentFolder(dir);
-      expect(folder.scheduleDir).toBeNull();
+      expect(folder.tasksDir).toBeNull();
       expect(folder.warnings).toEqual([]);
     });
   });
 
-  describe('sandbox/', () => {
+  describe('nono.json', () => {
     it('should reject malformed nono.json', async () => {
       await appendSystemMd();
-      await addFile('sandbox/nono.json', '{');
+      await addFile('nono.json', '{');
       await expect(loadAgentFolder(dir)).rejects.toThrow('nono.json is not valid JSON');
-    });
-
-    it('should warn when sandbox/ has no nono.json', async () => {
-      await appendSystemMd();
-      await addFile('sandbox/other.json', '{}');
-      const folder = await loadAgentFolder(dir);
-      expect(folder.sandbox).toEqual(EMPTY_SANDBOX);
-      expect(warningsText(folder)).toContain(
-        'sandbox/ has no nono.json — sandboxing stays off unless --sandbox is passed'
-      );
     });
 
     it('should parse a full network block into canonical fields', async () => {
@@ -495,7 +485,7 @@ describe('loadAgentFolder', () => {
         open_port: [0, 11434],
         listen_port: [8080]
       };
-      await addFile('sandbox/nono.json', JSON.stringify({ network }));
+      await addFile('nono.json', JSON.stringify({ network }));
       const folder = await loadAgentFolder(dir);
       expect(folder.sandbox.network).toEqual({
         block: false,
@@ -509,10 +499,7 @@ describe('loadAgentFolder', () => {
 
     it('should trim allow_domain entries so stray whitespace never reaches the profile', async () => {
       await appendSystemMd();
-      await addFile(
-        'sandbox/nono.json',
-        JSON.stringify({ network: { allow_domain: ['api.example.com ', ' localhost'] } })
-      );
+      await addFile('nono.json', JSON.stringify({ network: { allow_domain: ['api.example.com ', ' localhost'] } }));
       const folder = await loadAgentFolder(dir);
       expect(folder.sandbox.network).toEqual({ allowDomain: ['api.example.com', 'localhost'] });
       expect(folder.warnings).toEqual([]);
@@ -520,13 +507,13 @@ describe('loadAgentFolder', () => {
 
     it('should treat an empty or all-dropped network block as absent (no policy)', async () => {
       await appendSystemMd();
-      await addFile('sandbox/nono.json', JSON.stringify({ network: {} }));
+      await addFile('nono.json', JSON.stringify({ network: {} }));
       expect((await loadAgentFolder(dir)).sandbox.network).toBeUndefined();
     });
 
     it('should warn and drop a non-object network', async () => {
       await appendSystemMd();
-      await addFile('sandbox/nono.json', JSON.stringify({ network: 'block' }));
+      await addFile('nono.json', JSON.stringify({ network: 'block' }));
       const folder = await loadAgentFolder(dir);
       expect(folder.sandbox.network).toBeUndefined();
       expect(warningsText(folder)).toContain('network must be an object');
@@ -534,16 +521,16 @@ describe('loadAgentFolder', () => {
 
     it('should reject a non-object command_policies field', async () => {
       await appendSystemMd();
-      await addFile('sandbox/nono.json', JSON.stringify({ command_policies: null }));
+      await addFile('nono.json', JSON.stringify({ command_policies: null }));
       await expect(loadAgentFolder(dir)).rejects.toThrow(
-        `${join(dir, 'sandbox', 'nono.json')}: command_policies must be an object`
+        `${join(dir, 'nono.json')}: command_policies must be an object`
       );
     });
 
     it('should warn and drop malformed network fields, keeping the valid ones', async () => {
       await appendSystemMd();
       await addFile(
-        'sandbox/nono.json',
+        'nono.json',
         JSON.stringify({
           network: { block: 'yes', allow_domain: [7, 'ok.com'], open_port: [11434, 70000, 'x'], bogus: 1 }
         })
@@ -560,7 +547,7 @@ describe('loadAgentFolder', () => {
 
     it('should hint the removal when the legacy "net" key is present, without a generic unsupported warning', async () => {
       await appendSystemMd();
-      await addFile('sandbox/nono.json', JSON.stringify({ net: 'block' }));
+      await addFile('nono.json', JSON.stringify({ net: 'block' }));
       const folder = await loadAgentFolder(dir);
       expect(folder.sandbox.network).toBeUndefined();
       const text = warningsText(folder);
@@ -570,19 +557,19 @@ describe('loadAgentFolder', () => {
 
     it('should enable sandboxing by default when nono.json exists and honor an opt-out', async () => {
       await appendSystemMd();
-      await addFile('sandbox/nono.json', JSON.stringify({ sandbox: false }));
+      await addFile('nono.json', JSON.stringify({ sandbox: false }));
       const optedOut = await loadAgentFolder(dir);
       expect(optedOut.sandbox).toMatchObject({ posture: 'disabled' });
       expect(optedOut.warnings).toEqual([]);
-      await addFile('sandbox/nono.json', JSON.stringify({ sandbox: true }));
+      await addFile('nono.json', JSON.stringify({ sandbox: true }));
       expect((await loadAgentFolder(dir)).sandbox).toMatchObject({ posture: 'enabled' });
-      await addFile('sandbox/nono.json', JSON.stringify({}));
+      await addFile('nono.json', JSON.stringify({}));
       expect((await loadAgentFolder(dir)).sandbox).toMatchObject({ posture: 'enabled' });
     });
 
     it('should warn and drop a non-boolean sandbox value', async () => {
       await appendSystemMd();
-      await addFile('sandbox/nono.json', JSON.stringify({ sandbox: 'no' }));
+      await addFile('nono.json', JSON.stringify({ sandbox: 'no' }));
       const folder = await loadAgentFolder(dir);
       expect(folder.sandbox).toMatchObject({ posture: 'enabled' });
       expect(warningsText(folder)).toContain('sandbox must be true or false');
@@ -591,7 +578,7 @@ describe('loadAgentFolder', () => {
     it('should parse all filesystem grant keys with values intact', async () => {
       await appendSystemMd();
       await addFile(
-        'sandbox/nono.json',
+        'nono.json',
         JSON.stringify({
           filesystem: {
             read: ['~/data', '/etc/certs'],
@@ -616,7 +603,7 @@ describe('loadAgentFolder', () => {
     it('should warn and drop non-string-array filesystem grants', async () => {
       await appendSystemMd();
       await addFile(
-        'sandbox/nono.json',
+        'nono.json',
         JSON.stringify({
           filesystem: { read: 'nope', write: ['/ok'], unix_socket: [42], unix_socket_dir_bind: 'nope' }
         })
@@ -637,7 +624,7 @@ describe('loadAgentFolder', () => {
     it('should warn and drop filesystem grant entries that are not path-shaped', async () => {
       await appendSystemMd();
       await addFile(
-        'sandbox/nono.json',
+        'nono.json',
         JSON.stringify({
           filesystem: {
             read: ['--danger', 'relative/x', '/ok', '~/ok', '$HOME/ok', '~', '$HOME'],
@@ -656,7 +643,7 @@ describe('loadAgentFolder', () => {
 
     it('should warn when filesystem is not an object', async () => {
       await appendSystemMd();
-      await addFile('sandbox/nono.json', JSON.stringify({ filesystem: 'nope' }));
+      await addFile('nono.json', JSON.stringify({ filesystem: 'nope' }));
       const folder = await loadAgentFolder(dir);
       expect(folder.sandbox.filesystem).toEqual({
         read: [],
@@ -670,7 +657,7 @@ describe('loadAgentFolder', () => {
 
     it('should warn on unsupported filesystem keys', async () => {
       await appendSystemMd();
-      await addFile('sandbox/nono.json', JSON.stringify({ filesystem: { read: [], exec: [] } }));
+      await addFile('nono.json', JSON.stringify({ filesystem: { read: [], exec: [] } }));
       const folder = await loadAgentFolder(dir);
       expect(warningsText(folder)).toContain('unsupported keys ignored: exec');
     });
@@ -678,7 +665,7 @@ describe('loadAgentFolder', () => {
     it('should accept parenthesized unsafe_macos_seatbelt_rules verbatim', async () => {
       await appendSystemMd();
       const rules = ['(allow mach-register)', '  (allow iokit-open)  '];
-      await addFile('sandbox/nono.json', JSON.stringify({ unsafe_macos_seatbelt_rules: rules }));
+      await addFile('nono.json', JSON.stringify({ unsafe_macos_seatbelt_rules: rules }));
       const folder = await loadAgentFolder(dir);
       // Trimmed but otherwise untouched — nono is the s-expression authority.
       expect(folder.sandbox.unsafeMacosSeatbeltRules).toEqual(['(allow mach-register)', '(allow iokit-open)']);
@@ -688,7 +675,7 @@ describe('loadAgentFolder', () => {
     it('should warn and drop seatbelt rules that are not parenthesized s-expressions', async () => {
       await appendSystemMd();
       await addFile(
-        'sandbox/nono.json',
+        'nono.json',
         JSON.stringify({ unsafe_macos_seatbelt_rules: ['(allow iokit-open)', '--danger', 'allow mach-register'] })
       );
       const folder = await loadAgentFolder(dir);
@@ -700,41 +687,32 @@ describe('loadAgentFolder', () => {
 
     it('should warn and drop a non-string-array unsafe_macos_seatbelt_rules', async () => {
       await appendSystemMd();
-      await addFile('sandbox/nono.json', JSON.stringify({ unsafe_macos_seatbelt_rules: '(allow iokit-open)' }));
+      await addFile('nono.json', JSON.stringify({ unsafe_macos_seatbelt_rules: '(allow iokit-open)' }));
       const folder = await loadAgentFolder(dir);
       expect(folder.sandbox.unsafeMacosSeatbeltRules).toEqual([]);
       expect(warningsText(folder)).toContain('unsafe_macos_seatbelt_rules must be an array of strings');
     });
 
-    it('should warn when sandbox is not a directory', async () => {
+    it('should load a symlinked root nono.json', async () => {
       await appendSystemMd();
-      await addFile('sandbox', '');
-      const folder = await loadAgentFolder(dir);
-      expect(folder.sandbox).toEqual(EMPTY_SANDBOX);
-      expect(folder.warnings).toEqual(['sandbox must be a directory — ignored']);
-    });
-
-    it('should honor a symlink to a directory, loading its nono.json instead of falling back to unconfigured', async () => {
-      await appendSystemMd();
-      await addOutsideFile('shared-sandbox/nono.json', JSON.stringify({ network: { block: true } }));
-      await symlink(join(outside, 'shared-sandbox'), join(dir, 'sandbox'));
+      await addOutsideFile('shared-nono.json', JSON.stringify({ network: { block: true } }));
+      await symlink(join(outside, 'shared-nono.json'), join(dir, 'nono.json'));
       const folder = await loadAgentFolder(dir);
       expect(folder.sandbox.posture).toBe('enabled');
       expect(folder.sandbox.network).toEqual({ block: true });
       expect(folder.warnings).toEqual([]);
     });
 
-    it('should name the path with a friendly error when sandbox/nono.json is a directory, not surface a raw fs error', async () => {
+    it('should name the path with a friendly error when nono.json is a directory, not surface a raw fs error', async () => {
       await appendSystemMd();
-      await mkdir(join(dir, 'sandbox', 'nono.json'), { recursive: true });
-      await expect(loadAgentFolder(dir)).rejects.toThrow('sandbox/nono.json could not be read:');
+      await mkdir(join(dir, 'nono.json'));
+      await expect(loadAgentFolder(dir)).rejects.toThrow('nono.json could not be read:');
     });
 
-    it('should fail loudly rather than silently disable sandboxing when nono.json is a dangling symlink', async () => {
+    it('should reject a dangling nono.json symlink', async () => {
       await appendSystemMd();
-      await mkdir(join(dir, 'sandbox'));
-      await symlink(join(dir, 'sandbox', 'missing-target.json'), join(dir, 'sandbox', 'nono.json'));
-      await expect(loadAgentFolder(dir)).rejects.toThrow('sandbox/nono.json could not be read — broken symlink?');
+      await symlink(join(dir, 'missing-target.json'), join(dir, 'nono.json'));
+      await expect(loadAgentFolder(dir)).rejects.toThrow('nono.json could not be read — broken symlink?');
     });
   });
 
@@ -750,14 +728,12 @@ describe('loadAgentFolder', () => {
       ]);
     });
 
-    it('should point a plural schedules/ at the singular schedule/', async () => {
-      await appendSystemMd();
-      await mkdir(join(dir, 'schedules'));
+    it('warns about an old schedule/ directory as an unknown entry', async () => {
+      await addFile('APPEND_SYSTEM.md', 'hello');
+      await mkdir(join(dir, 'schedule'));
       const folder = await loadAgentFolder(dir);
-      expect(folder.warnings).toEqual([
-        'not part of the agent folder format, ignored: schedules — did you mean schedule/ (singular)?'
-      ]);
-      expect(folder.scheduleDir).toBeNull();
+      expect(folder.warnings).toEqual(['not part of the agent folder format, ignored: schedule']);
+      expect(folder.tasksDir).toBeNull();
     });
 
     it('should not warn for conventional repo files', async () => {

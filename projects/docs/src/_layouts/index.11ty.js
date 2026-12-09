@@ -7,7 +7,7 @@ const NAV_ITEMS = [
   { label: 'Commands', href: 'commands/', url: '/commands/' },
   { label: 'Aliases', href: 'aliases/', url: '/aliases/' },
   { label: 'Sandbox', href: 'sandbox/', url: '/sandbox/' },
-  { label: 'Schedule', href: 'schedule/', url: '/schedule/' }
+  { label: 'Tasks', href: 'tasks/', url: '/tasks/' }
 ];
 
 export function render(data) {

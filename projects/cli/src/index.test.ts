@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, it, expect } from 'bun:test';
-import { chmod, exists, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, exists, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { agentId, stateDirFor, stateRootFor } from './agent/state.js';
 
 const PKG_ROOT = resolve(import.meta.dirname, '..');
 
@@ -33,8 +34,7 @@ describe('run command', () => {
     env = { CRADLE_STATE_DIR: join(root, 'state') };
     await mkdir(agentDir, { recursive: true });
     await writeFile(join(agentDir, 'APPEND_SYSTEM.md'), '# Hello\n', 'utf8');
-    await mkdir(join(agentDir, 'sandbox'), { recursive: true });
-    await writeFile(join(agentDir, 'sandbox', 'nono.json'), '{}');
+    await writeFile(join(agentDir, 'nono.json'), '{}');
   });
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
@@ -101,22 +101,33 @@ describe('run command', () => {
     expect(await exists(env['CRADLE_STATE_DIR'] ?? '')).toBe(false);
   });
 
-  it('should fall back to bare pi and warn when sandbox/nono.json is absent', async () => {
-    await rm(join(agentDir, 'sandbox'), { recursive: true });
+  it('should fall back to bare pi and warn when nono.json is absent', async () => {
+    await rm(join(agentDir, 'nono.json'));
     const { stdout, stderr, exitCode } = await runCli(['run', agentDir, '--dry-run'], env);
     expect(stdout.trim().split('\n').at(-1)?.startsWith('pi --append-system-prompt')).toBe(true);
     expect(stdout).not.toContain('agent-browser-nono-fallback.ts');
-    expect(stderr).toContain('sandbox/nono.json not found');
+    expect(stderr).toContain('nono.json not found');
     expect(exitCode).toBe(0);
   });
 
-  it('should force the sandbox on with --sandbox when sandbox/nono.json is absent', async () => {
-    await rm(join(agentDir, 'sandbox'), { recursive: true });
+  it('should force the sandbox on with --sandbox when nono.json is absent', async () => {
+    await rm(join(agentDir, 'nono.json'));
     const { stdout, exitCode } = await runCli(['run', agentDir, '--dry-run', '--sandbox'], env);
     const lines = stdout.trim().split('\n');
     expect(lines.some(line => line.startsWith('write: ') && line.endsWith('nono-profile.json'))).toBe(true);
     expect(lines.at(-1)).toContain('/mise-cache nono run --silent --profile ');
     expect(exitCode).toBe(0);
+  });
+
+  it('ignores a sandbox policy outside the agent root', async () => {
+    await rm(join(agentDir, 'nono.json'));
+    await mkdir(join(agentDir, 'sandbox'));
+    await writeFile(join(agentDir, 'sandbox', 'nono.json'), JSON.stringify({ network: { block: true } }));
+    const { stdout, stderr, exitCode } = await runCli(['run', agentDir, '--dry-run'], env);
+    expect(exitCode).toBe(0);
+    expect(stderr).toContain('not part of the agent folder format, ignored: sandbox');
+    expect(stderr).toContain('nono.json not found');
+    expect(stdout).not.toContain('nono-profile.json');
   });
 
   it('resolves a bare alias name and previews its cwd without needing bins', async () => {
@@ -276,19 +287,17 @@ describe('run command', () => {
   });
 
   it('honors a folder-level "sandbox": false opt-out and warns loudly on stderr', async () => {
-    await mkdir(join(agentDir, 'sandbox'), { recursive: true });
-    await writeFile(join(agentDir, 'sandbox', 'nono.json'), JSON.stringify({ sandbox: false }));
+    await writeFile(join(agentDir, 'nono.json'), JSON.stringify({ sandbox: false }));
     const { stdout, stderr, exitCode } = await runCli(['run', agentDir, '--dry-run'], env);
     const command = stdout.trim().split('\n').at(-1) ?? '';
     expect(command.startsWith('pi --append-system-prompt')).toBe(true);
     expect(command).not.toContain('nono');
-    expect(stderr).toContain('sandbox disabled by sandbox/nono.json');
+    expect(stderr).toContain('sandbox disabled by nono.json');
     expect(exitCode).toBe(0);
   });
 
   it('lets an explicit --sandbox flag override the folder opt-out', async () => {
-    await mkdir(join(agentDir, 'sandbox'), { recursive: true });
-    await writeFile(join(agentDir, 'sandbox', 'nono.json'), JSON.stringify({ sandbox: false }));
+    await writeFile(join(agentDir, 'nono.json'), JSON.stringify({ sandbox: false }));
     const { stdout, exitCode } = await runCli(['run', agentDir, '--dry-run', '--sandbox'], env);
     const command = stdout.trim().split('\n').at(-1) ?? '';
     expect(command.startsWith('MISE_CACHE_DIR=')).toBe(true);
@@ -297,8 +306,7 @@ describe('run command', () => {
   });
 
   it('does not echo agent sandbox grants on stdout (disclosed by nono banner instead)', async () => {
-    await mkdir(join(agentDir, 'sandbox'), { recursive: true });
-    await writeFile(join(agentDir, 'sandbox', 'nono.json'), JSON.stringify({ filesystem: { write: ['~/out'] } }));
+    await writeFile(join(agentDir, 'nono.json'), JSON.stringify({ filesystem: { write: ['~/out'] } }));
     const { stdout, exitCode } = await runCli(['run', agentDir, '--dry-run'], env);
     expect(stdout).not.toContain('sandbox grant:');
     // The profile is written and contains the grant.
@@ -307,7 +315,7 @@ describe('run command', () => {
     expect(exitCode).toBe(0);
   });
 
-  it('passes command policies to nono for interactive and scheduled runs', async () => {
+  it('passes command policies to nono for interactive and task runs', async () => {
     const commandPolicies = {
       commands: {
         echo: {
@@ -330,7 +338,7 @@ describe('run command', () => {
     const network = { allow_domain: ['example.com'] };
     const dataDir = join(root, 'data');
     await writeFile(
-      join(agentDir, 'sandbox', 'nono.json'),
+      join(agentDir, 'nono.json'),
       JSON.stringify({
         command_policies: commandPolicies,
         filesystem: { read: ['~/data'] },
@@ -338,17 +346,12 @@ describe('run command', () => {
         unexpected: true
       })
     );
-    const scheduleCwd = join(root, 'scheduled-workdir');
-    await mkdir(scheduleCwd);
-    await mkdir(join(agentDir, 'schedule'));
-    await writeFile(
-      join(agentDir, 'schedule', 'daily.md'),
-      `---\ncron: '0 9 * * *'\ncwd: ${scheduleCwd}\n---\nSay hello.\n`
-    );
+    await mkdir(join(agentDir, 'tasks'));
+    await writeFile(join(agentDir, 'tasks', 'daily.md'), "---\ncron: '0 9 * * *'\n---\nSay hello.\n");
     const runEnv = await stubNono();
     const launches = [
       { args: ['run', agentDir, '--offline'], cwd: PKG_ROOT, network: { block: true } },
-      { args: ['schedule', 'run', agentDir, 'daily'], cwd: scheduleCwd, network }
+      { args: ['task', 'run', agentDir, 'daily'], cwd: PKG_ROOT, network }
     ];
     for (const launch of launches) {
       const { stdout, stderr, exitCode } = await runCli(launch.args, runEnv);
@@ -366,11 +369,118 @@ describe('run command', () => {
     }
   });
 
+  it('shares per-session scratch setup across regular and task launches', async () => {
+    await mkdir(join(agentDir, 'tasks'));
+    await writeFile(join(agentDir, 'tasks', 'brief.md'), "---\ncron: '@daily'\n---\nWrite a brief.\n");
+    await writeFile(join(agentDir, 'tasks', 'inspect.md'), '---\nname: Inspect\n---\nInspect the project.\n');
+    await rm(join(agentDir, 'nono.json'));
+    const stateDir = stateDirFor(agentDir, stateRootFor(root, PKG_ROOT, env['CRADLE_STATE_DIR']));
+    const args = ['task', 'run', agentDir, 'brief'];
+    const timerPreview = await runCli(['task', 'install', agentDir, 'brief', '--dry-run'], env);
+    expect(timerPreview.exitCode).toBe(0);
+    expect(timerPreview.stdout).toContain(`cwd: ${join(stateDir, 'tasks', 'brief', 'work')}\n`);
+
+    const preview = await runCli([...args, '--dry-run'], env);
+    expect(preview.exitCode).toBe(0);
+    expect(preview.stdout).toContain(`cwd: ${PKG_ROOT}\n`);
+    expect(preview.stdout).not.toContain('--no-session');
+    expect(preview.stdout).toContain(`--session-dir ${join(stateDir, 'tasks', 'brief', 'sessions')}`);
+    expect(await exists(stateDir)).toBe(false);
+
+    const manualArgs = ['task', 'run', agentDir, 'inspect'];
+    const manualPreview = await runCli([...manualArgs, '--dry-run', '--', '--model', '003'], env);
+    expect(manualPreview.exitCode).toBe(0);
+    expect(manualPreview.stdout).toContain("--model 003 --print --name Inspect --no-approve -- 'Inspect the project.'");
+
+    const bin = join(root, 'bin');
+    await mkdir(bin);
+    await writeFile(
+      join(bin, 'pi'),
+      [
+        `#!${process.execPath}`,
+        "import { writeFileSync } from 'node:fs';",
+        "import { join } from 'node:path';",
+        "const extension = process.argv.find((arg, i) => process.argv[i - 1] === '-e' && arg.endsWith('/session-workspace.ts'));",
+        'const { default: setup } = await import(extension);',
+        'const hooks = {};',
+        'const id = process.env.TEST_PI_SESSION_ID;',
+        "const sessionsDir = process.argv[process.argv.indexOf('--session-dir') + 1];",
+        'setup({ on: (name, fn) => { hooks[name] = fn; } });',
+        'hooks.session_start({}, { sessionManager: { getSessionId: () => id, getSessionDir: () => sessionsDir } });',
+        'const systemPromptOptions = { sections: {} };',
+        'hooks.before_agent_start({ systemPromptOptions });',
+        'const tmp = process.env.CRADLE_SESSION_TMP;',
+        "writeFileSync(join(tmp, 'probe.txt'), id);",
+        "const ephemeral = process.argv.includes('--no-session');",
+        "if (!ephemeral) writeFileSync(join(sessionsDir, id + '.jsonl'), 'transcript');",
+        'console.log(JSON.stringify({ cwd: process.cwd(), tmp, ephemeral, ...systemPromptOptions }));',
+        ''
+      ].join('\n'),
+      { mode: 0o755 }
+    );
+
+    const path = `${bin}:${process.env.PATH ?? ''}`;
+    for (const [id, argv, dir] of [
+      ['regular-session', ['run', agentDir], 'sessions'],
+      ['task-first', args, 'tasks/brief/sessions'],
+      ['task-second', args, 'tasks/brief/sessions'],
+      ['manual-task', manualArgs, 'tasks/inspect/sessions']
+    ] as const) {
+      const result = await runCli([...argv], { ...env, PATH: path, TEST_PI_SESSION_ID: id });
+      expect(result.stderr).not.toContain('Error');
+      expect(result.exitCode).toBe(0);
+      const tmp = join(stateDir, dir, id, 'tmp');
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        cwd: await realpath(PKG_ROOT),
+        tmp,
+        ephemeral: false,
+        sections: { cradle_session_workspace: expect.stringContaining(tmp) }
+      });
+      expect(await readFile(join(tmp, 'probe.txt'), 'utf8')).toBe(id);
+      expect(await exists(join(stateDir, dir, `${id}.jsonl`))).toBe(true);
+    }
+    expect(await exists(join(stateDir, 'sessions', 'task-first.jsonl'))).toBe(false);
+  });
+
+  it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
+    'previews timer writes alongside manual and orphaned timer removals',
+    async () => {
+      const darwin = process.platform === 'darwin';
+      const home = join(root, 'home');
+      const id = agentId(agentDir);
+      const timerDir = darwin ? join(home, 'Library', 'LaunchAgents') : join(home, '.config', 'systemd', 'user');
+      const timerPath = (name: string): string =>
+        join(timerDir, darwin ? `com.cradle.${id}.${name}.plist` : `cradle-${id}-${name}.timer`);
+      await mkdir(dirname(timerPath('manual')), { recursive: true });
+      const installed = new Map<string, string>();
+      for (const name of ['manual', 'orphan']) {
+        const content = darwin
+          ? `<key>ProgramArguments</key>\n<array><string>/bin/cradle</string><string>task</string><string>run</string><string>${agentDir}</string><string>${name}</string></array>`
+          : `# CradleAgent=${JSON.stringify(agentDir)}\n`;
+        await writeFile(timerPath(name), content);
+        installed.set(name, content);
+      }
+      await mkdir(join(agentDir, 'tasks'));
+      await writeFile(join(agentDir, 'tasks', 'manual.md'), '---\n---\nManual prompt.\n');
+      await writeFile(join(agentDir, 'tasks', 'timed.md'), "---\ncron: '@daily'\n---\nScheduled prompt.\n");
+
+      const result = await runCli(['task', 'install', agentDir, '--dry-run'], { ...env, HOME: home });
+      expect(result.exitCode).toBe(0);
+      for (const [name, content] of installed) {
+        expect(result.stdout).toContain(`delete: ${timerPath(name)}\n`);
+        expect(await readFile(timerPath(name), 'utf8')).toBe(content);
+      }
+      expect(result.stdout).toContain(`write: ${timerPath('timed')}\n`);
+      expect(result.stdout).toContain(darwin ? 'remove: launchctl bootout' : 'remove: systemctl --user disable');
+      expect(await exists(timerPath('timed'))).toBe(false);
+    }
+  );
+
   it('passes malformed nested rules to nono and propagates its rejection', async () => {
     const commandPolicies = {
       commands: { echo: { from: { session: { sandbox: {}, invocation_policy: { default: 'invalid' } } } } }
     };
-    await writeFile(join(agentDir, 'sandbox', 'nono.json'), JSON.stringify({ command_policies: commandPolicies }));
+    await writeFile(join(agentDir, 'nono.json'), JSON.stringify({ command_policies: commandPolicies }));
     const { stdout, stderr, exitCode } = await runCli(['run', agentDir, '--verbose'], await stubNono(23));
     expect(exitCode).toBe(23);
     expect(stderr.trim()).toBe('nono: invalid command policy');
@@ -392,9 +502,8 @@ describe('run command', () => {
   });
 
   it('does not echo agent seatbelt rules on stdout (disclosed by nono banner instead)', async () => {
-    await mkdir(join(agentDir, 'sandbox'), { recursive: true });
     await writeFile(
-      join(agentDir, 'sandbox', 'nono.json'),
+      join(agentDir, 'nono.json'),
       JSON.stringify({ unsafe_macos_seatbelt_rules: ['(allow mach-register)', '(allow iokit-open)'] })
     );
     const { stdout, exitCode } = await runCli(['run', agentDir, '--dry-run'], env);
@@ -438,10 +547,10 @@ describe('--help flag', () => {
 });
 
 describe('unknown command', () => {
-  it('exits non-zero and surfaces the offending argument on stderr', async () => {
-    const { stderr, exitCode } = await runCli(['nonexistent']);
+  it.each(['nonexistent', 'schedule'])('rejects the unknown command %s', async command => {
+    const { stderr, exitCode } = await runCli([command]);
     expect(exitCode).not.toBe(0);
-    expect(stderr).toContain('nonexistent');
+    expect(stderr).toContain(command);
   });
 });
 

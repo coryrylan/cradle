@@ -1,4 +1,4 @@
-// Composes the systemd user-unit artifacts for a scheduled agent run — the
+// Composes the systemd user-unit artifacts for a scheduled task — the
 // Linux half of the shared TimerPlan contract in `./timer.js`. Pure
 // composition, like `nono/profiles.ts`: no filesystem
 // writes, no `systemctl` spawning — that's the command layer's job.
@@ -6,7 +6,7 @@
 import { join } from 'node:path';
 
 import type { CronField, CronFields } from './cron.js';
-import type { TimerContext, TimerPlan } from './timer.js';
+import type { TimerContext, TimerIdentity, TimerNamespace, TimerPlan, TimerRemoval, TimerStep } from './timer.js';
 
 /** Thrown when a value bound for a unit file contains a raw newline, which would corrupt the ini-style syntax. */
 export class SystemdUnitValueError extends Error {
@@ -25,13 +25,12 @@ function escapeSystemdValue(value: string): string {
 }
 
 /**
- * Quote one `ExecStart` argument. Command lines are the one unit-file setting
- * systemd tokenizes on whitespace, so an unquoted agent dir or binary path
- * containing a space would silently split into two arguments. Single-value
+ * Quote an `ExecStart` argument or `Environment` assignment. These settings
+ * tokenize on whitespace, so a path containing a space needs quoting. Single-value
  * settings (`WorkingDirectory`, `StandardOutput`) take the rest of the line
  * verbatim and must NOT be quoted — see systemd.syntax(7).
  */
-function quoteExecArg(value: string): string {
+function quoteUnitWord(value: string): string {
   return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 }
 
@@ -82,7 +81,7 @@ function composeOnCalendar(fields: CronFields): string {
 // The systemd user manager's default PATH excludes `~/.local/bin` and mise's
 // shims, exactly as launchd's does — see `launchd.ts`'s `composeLaunchdPath`.
 // Without this, a tool `pi` shells out to resolves differently on Linux than
-// macOS and the same schedule quietly behaves differently per platform.
+// macOS and the same task quietly behaves differently per platform.
 function composeSystemdPath(home: string): string {
   return [
     join(home, '.local', 'bin'),
@@ -96,11 +95,8 @@ function composeSystemdPath(home: string): string {
 }
 
 function composeServiceFile(context: TimerContext): string {
-  const description = escapeSystemdValue(context.schedule.name);
-  const workingDirectory = escapeSystemdValue(context.schedule.cwd);
-  const cradleBin = escapeSystemdValue(context.cradleBin);
-  const agentDir = escapeSystemdValue(context.agentDir);
-  const slug = escapeSystemdValue(context.schedule.slug);
+  const description = escapeSystemdValue(context.task.name);
+  const workingDirectory = escapeSystemdValue(context.cwd);
   const logPath = escapeSystemdValue(context.logPath);
   return [
     '[Unit]',
@@ -110,18 +106,41 @@ function composeServiceFile(context: TimerContext): string {
     'Type=oneshot',
     `WorkingDirectory=${workingDirectory}`,
     `Environment=PATH=${escapeSystemdValue(composeSystemdPath(context.home))}`,
-    `ExecStart=${[cradleBin, 'schedule', 'run', agentDir, slug].map(quoteExecArg).join(' ')}`,
+    `Environment=${quoteUnitWord(`CRADLE_STATE_DIR=${escapeSystemdValue(context.stateRoot)}`)}`,
+    `ExecStart=${quoteUnitWord(escapeSystemdValue(context.cradleBin))} ${taskArguments(context.agentDir, context.task.slug)}`,
     `StandardOutput=append:${logPath}`,
     `StandardError=append:${logPath}`,
     ''
   ].join('\n');
 }
 
+function taskArguments(agentDir: string, slug: string): string {
+  return ['task', 'run', agentDir, slug].map(value => quoteUnitWord(escapeSystemdValue(value))).join(' ');
+}
+
+export function hasSystemdServiceOwner(content: string, agentDir: string, slug: string): boolean {
+  // The generated ExecStart has exactly one quoted executable followed by the task arguments.
+  const prefix = /^ExecStart="(?:[^"\\\r\n]|\\.)*" /;
+  return (
+    !agentDir.includes('\n') &&
+    content.split(/\r?\n/).some(line => prefix.test(line) && line.replace(prefix, '') === taskArguments(agentDir, slug))
+  );
+}
+
+const OWNER_MARKER = '# CradleAgent=';
+
+export function systemdTimerOwner(content: string, agentDir: string): 'owned' | 'foreign' | 'unknown' {
+  const marker = content.split(/\r?\n/).find(line => line.startsWith(OWNER_MARKER));
+  if (marker === undefined) return 'unknown';
+  return marker === OWNER_MARKER + JSON.stringify(agentDir) ? 'owned' : 'foreign';
+}
+
 function composeTimerFile(context: TimerContext, fields: CronFields): string {
-  const description = escapeSystemdValue(context.schedule.name);
+  const description = escapeSystemdValue(context.task.name);
   const onCalendar = composeOnCalendar(fields);
   return [
     '[Unit]',
+    OWNER_MARKER + JSON.stringify(context.agentDir),
     `Description=${description}`,
     '',
     '[Timer]',
@@ -137,34 +156,37 @@ function composeTimerFile(context: TimerContext, fields: CronFields): string {
   ].join('\n');
 }
 
-/**
- * Compose the `.service`/`.timer` unit pair plus their `systemctl --user`
- * install/remove steps. `dayOfMonth`/`dayOfWeek` are never both
- * constrained (`parseCron` rejects that combination), so `OnCalendar=`
- * below never needs to reproduce cron's OR semantics between them.
- */
-export function composeSystemdTimer(context: TimerContext, fields: CronFields): TimerPlan {
-  const base = `cradle-${context.agentId}-${context.schedule.slug}`;
-  const unitDir = join(context.home, '.config', 'systemd', 'user');
-  const servicePath = join(unitDir, `${base}.service`);
-  const timerPath = join(unitDir, `${base}.timer`);
-  const timerUnit = `${base}.timer`;
+export function systemdTimerLocation({ home, agentId }: TimerNamespace): { dir: string; prefix: string } {
+  return { dir: join(home, '.config', 'systemd', 'user'), prefix: `cradle-${agentId}-` };
+}
 
+function systemdTarget(identity: TimerIdentity): { servicePath: string; timerPath: string; timerUnit: string } {
+  const { dir, prefix } = systemdTimerLocation(identity);
+  const base = prefix + identity.slug;
+  const timerUnit = `${base}.timer`;
+  return { servicePath: join(dir, `${base}.service`), timerPath: join(dir, timerUnit), timerUnit };
+}
+
+const DAEMON_RELOAD: TimerStep = { argv: ['systemctl', '--user', 'daemon-reload'] };
+
+export function composeSystemdRemoval(identity: TimerIdentity): TimerRemoval {
+  const { servicePath, timerPath, timerUnit } = systemdTarget(identity);
+  return {
+    paths: [servicePath, timerPath],
+    stopSteps: [{ argv: ['systemctl', '--user', 'disable', '--now', timerUnit], ignoreFailure: true }],
+    reloadSteps: [DAEMON_RELOAD]
+  };
+}
+
+/** Compose the unit contents and the commands to load and enable the timer. */
+export function composeSystemdTimer(context: TimerContext, fields: CronFields): TimerPlan {
+  const { servicePath, timerPath, timerUnit } = systemdTarget({ ...context, slug: context.task.slug });
   return {
     files: [
       { path: servicePath, content: composeServiceFile(context) },
       { path: timerPath, content: composeTimerFile(context, fields) }
     ],
-    installSteps: [
-      { argv: ['systemctl', '--user', 'daemon-reload'] },
-      { argv: ['systemctl', '--user', 'enable', '--now', timerUnit] }
-    ],
-    removeSteps: [
-      // Nothing may be enabled yet on a fresh remove attempt — a disable
-      // against an absent timer is expected to fail, not a real error.
-      { argv: ['systemctl', '--user', 'disable', '--now', timerUnit], ignoreFailure: true },
-      { argv: ['systemctl', '--user', 'daemon-reload'] }
-    ]
+    installSteps: [DAEMON_RELOAD, { argv: ['systemctl', '--user', 'enable', '--now', timerUnit] }]
   };
 }
 
