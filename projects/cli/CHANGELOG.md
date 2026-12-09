@@ -1,3 +1,10 @@
+## [1.9.0](https://github.com/coryrylan/cradle/compare/cradle-v1.8.0...cradle-v1.9.0) (2026-12-09)
+
+### Features
+
+* **cli:** tasks api ([e7c7bb3](https://github.com/coryrylan/cradle/commit/e7c7bb343da98109d30b3c07ec7ba9a766d50ead))
+* tasks api ([1ce3d80](https://github.com/coryrylan/cradle/commit/1ce3d80ef10009068ff51c5258b9647d023560c5))
+
 ## [1.8.0](https://github.com/coryrylan/cradle/compare/cradle-v1.7.0...cradle-v1.8.0) (2026-12-08)
 
 ### Features
