@@ -12,7 +12,7 @@ function createFolder(overrides: Partial<AgentFolder> = {}): AgentFolder {
     providersJson: null,
     mcpServersJson: null,
     skillsDir: null,
-    scheduleDir: null,
+    tasksDir: null,
     extensionFiles: [],
     sandbox: {
       posture: 'enabled',
@@ -71,6 +71,8 @@ describe('composePiArgv', () => {
       '-e',
       '/state/helper/extensions/agent-browser-nono-fallback.ts',
       '-e',
+      '/state/helper/extensions/session-workspace.ts',
+      '-e',
       '/agents/helper/extensions/flip.ts',
       '-e',
       '/agents/helper/extensions/hooks/index.ts',
@@ -119,6 +121,8 @@ describe('composePiArgv', () => {
       'builtin:codemode',
       '-e',
       'builtin:tool-search',
+      '-e',
+      '/state/helper/extensions/session-workspace.ts',
       '--session-dir',
       '/state/helper/sessions'
     ]);
@@ -171,14 +175,15 @@ describe('composePiArgv', () => {
     expect(unsandboxed).not.toContain('/generated/agent-browser-nono-fallback.ts');
   });
 
-  it('should load only MCP built-ins when no agent extensions are configured', () => {
+  it('loads the MCP built-ins and the session workspace when no agent extensions are configured', () => {
     const argv = composePiArgv(createSpec({ sandbox: false }));
     expect(argv.filter(value => value.startsWith('builtin:'))).toEqual([
       'builtin:mcp',
       'builtin:codemode',
       'builtin:tool-search'
     ]);
-    expect(argv.filter(value => value === '-e')).toHaveLength(3);
+    expect(argv).toContain('/state/helper/extensions/session-workspace.ts');
+    expect(argv.filter(value => value === '-e')).toHaveLength(4);
     expect(argv).toContain('--no-extensions');
   });
 

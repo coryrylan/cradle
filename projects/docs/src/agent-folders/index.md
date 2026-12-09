@@ -9,8 +9,8 @@ A folder with a `SYSTEM.md` or `APPEND_SYSTEM.md` is a complete agent. Everythin
 ```
 my-agent/
   extensions/         optional   pi extensions: custom tools, commands, hooks
-  sandbox/            optional   sandbox posture (nono.json)
-  schedule/           optional   cron-driven scheduled runs
+  nono.json           optional   sandbox posture
+  tasks/              optional   headless prompts with optional cron timers
   skills/             optional   markdown playbooks, loaded when relevant
   settings.json       optional   pi-native settings (model selection)
   models.json         optional   pi-native custom provider definitions
@@ -131,6 +131,6 @@ Cradle loads Pi’s MCP built-ins first, then generated provider and MCP registr
 
 > **An agent folder is code.** Extensions execute with the `pi` process's permissions — the `nono` sandbox contains them at the OS boundary, but inside it they are unrestricted. Treat a third-party agent folder with the same scrutiny as a repo you'd run.
 
-## sandbox/nono.json
+## nono.json
 
 Configure filesystem grants, network and command policies, and the sandbox opt-out for the [nono](https://github.com/nolabs-ai/nono) backend. See [Sandbox](../sandbox/) for the full reference.

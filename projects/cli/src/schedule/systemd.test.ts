@@ -1,24 +1,31 @@
 import { describe, expect, it } from 'bun:test';
 
 import type { CronFields } from './cron.js';
-import { LINGER_HINT, SystemdUnitValueError, composeLingerCheckArgv, composeSystemdTimer } from './systemd.js';
+import {
+  LINGER_HINT,
+  SystemdUnitValueError,
+  composeLingerCheckArgv,
+  composeSystemdRemoval,
+  composeSystemdTimer
+} from './systemd.js';
 import type { TimerContext } from './timer.js';
 
 const EVERY: CronFields = { minute: null, hour: null, dayOfMonth: null, month: null, dayOfWeek: null };
 
 function timerContext(overrides: Partial<TimerContext> = {}): TimerContext {
   return {
-    schedule: {
+    task: {
       slug: 'nightly-report',
       name: 'Nightly Report',
       cron: '0 9 * * 1-5',
-      cwd: '/work/project',
       prompt: 'Summarize yesterday.'
     },
     agentId: 'reporter-a1b2c3d4',
     agentDir: '/agents/reporter',
+    cwd: '/work/project',
     cradleBin: '/home/u/.local/bin/cradle',
-    logPath: '/home/u/.cradle/agents/reporter-a1b2c3d4/schedule/nightly-report.log',
+    logPath: '/home/u/.cradle/agents/reporter-a1b2c3d4/tasks/nightly-report.log',
+    stateRoot: '/home/u/.cradle',
     home: '/home/u',
     uid: 501,
     ...overrides
@@ -66,34 +73,34 @@ describe('composeSystemdTimer', () => {
 
   describe('escaping', () => {
     it('should double a literal % in a unit value', () => {
-      const context = timerContext({ schedule: { ...timerContext().schedule, name: 'Nightly 100% Report' } });
+      const context = timerContext({ task: { ...timerContext().task, name: 'Nightly 100% Report' } });
       const plan = composeSystemdTimer(context, { ...EVERY, minute: [0] });
       expect(plan.files[0]?.content).toContain('Description=Nightly 100%% Report');
     });
 
-    it('should reject a newline in the schedule name with a named error', () => {
-      const context = timerContext({ schedule: { ...timerContext().schedule, name: 'bad\nname' } });
+    it('should reject a newline in the task name with a named error', () => {
+      const context = timerContext({ task: { ...timerContext().task, name: 'bad\nname' } });
       expect(() => composeSystemdTimer(context, { ...EVERY, minute: [0] })).toThrow(SystemdUnitValueError);
     });
 
     it('should reject a newline in the cwd with a named error', () => {
-      const context = timerContext({ schedule: { ...timerContext().schedule, cwd: '/work/bad\npath' } });
+      const context = timerContext({ cwd: '/work/bad\npath' });
       expect(() => composeSystemdTimer(context, { ...EVERY, minute: [0] })).toThrow(SystemdUnitValueError);
     });
 
     it('should set an explicit PATH, since the user manager default omits ~/.local/bin', () => {
       const plan = composeSystemdTimer(timerContext(), { ...EVERY, minute: [0] });
-      // Mirrors launchd's plist PATH — without it the same schedule resolves
+      // Mirrors launchd's plist PATH — without it the same task resolves
       // tools differently on Linux than on macOS.
       expect(plan.files[0]?.content).toContain(
         'Environment=PATH=/home/u/.local/bin:/home/u/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
       );
     });
 
-    it('should invoke `cradle schedule run` — the only entry point a timer uses', () => {
+    it('should invoke `cradle task run` — the only entry point a timer uses', () => {
       const plan = composeSystemdTimer(timerContext(), { ...EVERY, minute: [0] });
       expect(plan.files[0]?.content).toContain(
-        'ExecStart="/home/u/.local/bin/cradle" "schedule" "run" "/agents/reporter" "nightly-report"'
+        'ExecStart="/home/u/.local/bin/cradle" "task" "run" "/agents/reporter" "nightly-report"'
       );
     });
 
@@ -110,7 +117,7 @@ describe('composeSystemdTimer', () => {
     });
 
     it('should leave WorkingDirectory unquoted, since systemd takes the rest of the line verbatim', () => {
-      const context = timerContext({ schedule: { ...timerContext().schedule, cwd: '/work/My Project' } });
+      const context = timerContext({ cwd: '/work/My Project' });
       const plan = composeSystemdTimer(context, { ...EVERY, minute: [0] });
       expect(plan.files[0]?.content).toContain('WorkingDirectory=/work/My Project\n');
     });
@@ -135,9 +142,10 @@ describe('composeSystemdTimer', () => {
           'Type=oneshot',
           'WorkingDirectory=/work/project',
           'Environment=PATH=/home/u/.local/bin:/home/u/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
-          'ExecStart="/home/u/.local/bin/cradle" "schedule" "run" "/agents/reporter" "nightly-report"',
-          'StandardOutput=append:/home/u/.cradle/agents/reporter-a1b2c3d4/schedule/nightly-report.log',
-          'StandardError=append:/home/u/.cradle/agents/reporter-a1b2c3d4/schedule/nightly-report.log',
+          'Environment="CRADLE_STATE_DIR=/home/u/.cradle"',
+          'ExecStart="/home/u/.local/bin/cradle" "task" "run" "/agents/reporter" "nightly-report"',
+          'StandardOutput=append:/home/u/.cradle/agents/reporter-a1b2c3d4/tasks/nightly-report.log',
+          'StandardError=append:/home/u/.cradle/agents/reporter-a1b2c3d4/tasks/nightly-report.log',
           ''
         ].join('\n')
       );
@@ -148,6 +156,7 @@ describe('composeSystemdTimer', () => {
       expect(plan.files[1]?.content).toBe(
         [
           '[Unit]',
+          '# CradleAgent="/agents/reporter"',
           'Description=Nightly Report',
           '',
           '[Timer]',
@@ -168,10 +177,12 @@ describe('composeSystemdTimer', () => {
         { argv: ['systemctl', '--user', 'daemon-reload'] },
         { argv: ['systemctl', '--user', 'enable', '--now', `${base}.timer`] }
       ]);
-      expect(plan.removeSteps).toEqual([
-        { argv: ['systemctl', '--user', 'disable', '--now', `${base}.timer`], ignoreFailure: true },
-        { argv: ['systemctl', '--user', 'daemon-reload'] }
+      const removal = composeSystemdRemoval({ ...timerContext(), slug: 'nightly-report' });
+      expect(removal.paths).toEqual(plan.files.map(file => file.path));
+      expect(removal.stopSteps).toEqual([
+        { argv: ['systemctl', '--user', 'disable', '--now', `${base}.timer`], ignoreFailure: true }
       ]);
+      expect(removal.reloadSteps).toEqual([{ argv: ['systemctl', '--user', 'daemon-reload'] }]);
     });
   });
 });

@@ -2,7 +2,7 @@
 
 ![CI Build](https://github.com/coryrylan/cradle/actions/workflows/pull-request.yml/badge.svg)
 
-A runtime for portable agents defined as folders. `cradle run <dir>` reads an agent folder — a `SYSTEM.md` or `APPEND_SYSTEM.md` (at least one) plus optional pi-native config, skills, extensions, and sandbox posture — and launches the [pi](https://github.com/earendil-works/pi-mono) coding agent configured from it. An agent declaring `sandbox/nono.json` runs inside the [nono](https://github.com/nolabs-ai/nono) filesystem sandbox. See [ARCHITECTURE.md](../../ARCHITECTURE.md) for the folder format and [`examples/hello`](../../examples/hello) for a minimal agent. Built with Bun and TypeScript; install the standalone binary via `install.sh` (primary) or the npm package [`@coryrylan/cradle`](https://www.npmjs.com/package/@coryrylan/cradle) (alternative).
+A runtime for portable agents defined as folders. `cradle run <dir>` reads an agent folder — a `SYSTEM.md` or `APPEND_SYSTEM.md` (at least one) plus optional pi-native config, skills, extensions, and sandbox posture — and launches the [pi](https://github.com/earendil-works/pi-mono) coding agent configured from it. An agent declaring `nono.json` runs inside the [nono](https://github.com/nolabs-ai/nono) filesystem sandbox. See [ARCHITECTURE.md](../../ARCHITECTURE.md) for the folder format and [`examples/hello`](../../examples/hello) for a minimal agent. Built with Bun and TypeScript; install the standalone binary via `install.sh` (primary) or the npm package [`@coryrylan/cradle`](https://www.npmjs.com/package/@coryrylan/cradle) (alternative).
 
 ## Dependencies
 
@@ -11,7 +11,7 @@ A runtime for portable agents defined as folders. `cradle run <dir>` reads an ag
 | Tool                                              | Status          | Why                                                                                                                                                                                                                                                  |
 | ------------------------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`pi`](https://github.com/earendil-works/pi-mono) | **Required**    | The coding agent cradle launches. Every `cradle run` spawns it.                                                                                                                                                                                      |
-| [`nono`](https://github.com/nolabs-ai/nono)       | **Recommended** | The filesystem sandbox pi runs inside for a sandboxed run — a folder declaring `sandbox/nono.json`, or `--sandbox`/`--offline`/`--allow-host`; required for that run, not needed otherwise.                                                          |
+| [`nono`](https://github.com/nolabs-ai/nono)       | **Recommended** | The filesystem sandbox pi runs inside for a sandboxed run — a folder declaring `nono.json`, or `--sandbox`/`--offline`/`--allow-host`; required for that run, not needed otherwise.                                                                  |
 | [`mise`](https://mise.jdx.dev)                    | **Recommended** | The supported way to install and manage `pi` and `nono`. cradle doesn't invoke mise directly, but it falls back to mise's shims when resolving the tools, and the generated sandbox profile grants mise's trees so a sandboxed pi finds its runtime. |
 
 ## Installation
@@ -65,21 +65,21 @@ bun start
 ```bash
 cradle --version
 cradle doctor                         # check pi (required), nono/mise (recommended) on PATH, with versions
-cradle run ./my-agent               # run an agent folder with pi; sandboxed when sandbox/nono.json exists
+cradle run ./my-agent               # run an agent folder with pi; sandboxed when nono.json exists
 cradle run my-agent                 # run a name from ~/.cradle/settings.json instead of a path
 cradle run . --offline              # block all outbound network (exfil protection)
 cradle run . --allow-host api.example.com  # restrict network to these hosts (repeatable)
 cradle run . --no-sandbox           # run pi directly (debug)
 cradle run . --dry-run -- --resume  # print the write plan + command; forward `--resume` to pi
 
-cradle schedule list ./my-agent            # scheduled tasks, cron, next fire, timer status
-cradle schedule list my-agent              # a name from ~/.cradle/settings.json works here too
-cradle schedule install ./my-agent         # write + load a native OS timer per task
-cradle schedule run ./my-agent daily-report  # fire one task now, in the foreground
-cradle schedule remove ./my-agent          # unload + delete
+cradle task list ./my-agent            # tasks and timer status
+cradle task list my-agent              # a name from ~/.cradle/settings.json works here too
+cradle task install ./my-agent         # reconcile native OS timers with task files
+cradle task run ./my-agent daily-report  # fire one task now, in the foreground
+cradle task remove ./my-agent          # unload + delete
 ```
 
-The agent runs in _your_ working directory unless a named alias sets a default `cwd`; the agent folder is a parameter (default `.`). Everything after `--` is forwarded verbatim to pi. `--dry-run` prints the generated-extension write plan and the composed command without spawning (and without requiring the bins to be installed). Per-agent state (generated extensions + session history) lives under `~/.cradle/agents/<name>-<hash>/`.
+The agent runs in _your_ working directory unless a named alias sets a default `cwd`; the agent folder is a parameter (default `.`). Everything after `--` is forwarded verbatim to pi. `--dry-run` prints the generated-extension write plan and the composed command without spawning (and without requiring the bins to be installed). Per-agent state lives under `~/.cradle/agents/<agent_id>/`. Pi transcripts live directly under `sessions/`. Cradle creates `sessions/<session_id>/tmp/` when each session starts and exposes it to shell commands as `$CRADLE_SESSION_TMP`. Resuming a session reuses its directory.
 
 ### Herdr and Moshi
 
@@ -87,9 +87,9 @@ Run `cradle run assist` normally inside Herdr. On macOS and Linux, cradle automa
 
 Nono runs automatically receive connect-only grants for the exact active socket files. No socket-directory write or bind access is added. Cradle also identifies the host wrapper to Herdr as Pi, including when nono hides Pi in another process group. `--dry-run` shows the loaded hooks and the `HERDR_AGENT=pi` wrapper hint; the generated `nono-profile.json` records socket grants.
 
-Scheduled runs do not load these host integrations.
+Task runs skip these host integrations.
 
-You can also declare individual connect-only socket grants in an agent's `sandbox/nono.json`:
+You can also declare individual connect-only socket grants in an agent's `nono.json`:
 
 ```json
 {
@@ -101,21 +101,20 @@ You can also declare individual connect-only socket grants in an agent's `sandbo
 
 Cradle expands `~`/`$HOME` and deduplicates these paths when merging host integration grants. This adds no bind access or directory writes.
 
-### Scheduled runs (`schedule/`)
+### Tasks (`tasks/`)
 
-An agent folder can carry a `schedule/` directory; each `schedule/<task>.md` is one cron-driven run — YAML frontmatter (`cron`, `cwd`, optional `name`/`description`) plus a markdown body that becomes the prompt.
+Each `tasks/<name>.md` defines a headless prompt. With no frontmatter, the whole file is a manual task. Optional YAML frontmatter can supply `name`, `description`, and `cron`. Cradle warns and skips tasks with unclosed frontmatter, unknown keys, or empty or non-string cron values.
 
 ```yaml
 ---
-name: Daily standup report
+name: Daily brief
 cron: '0 9 * * 1-5'
-cwd: ~/dev/my-project
 ---
 ```
 
-`cradle schedule install` writes one native OS timer per task — a launchd LaunchAgent on macOS, a systemd user timer on Linux — each invoking `cradle schedule run <folder> <task>`. Both beat cron because they run a missed calendar job after the machine wakes. Task output lands in `~/.cradle/agents/<id>/schedule/<task>.log`.
+`cradle task install` installs launchd or systemd timers for tasks with `cron` and removes leftover timers for manual tasks. Bulk install and remove also clean up timers for deleted task files. `cradle task list` marks those timers `orphaned` and shows their removal commands. On Windows, task runs and listing work and scheduled tasks show `timer: unsupported on this platform`. Timer output lands in `~/.cradle/agents/<id>/tasks/<name>.log`.
 
-A scheduled run is an ordinary `cradle run` with the task's `cwd` and prompt, so it adds no new sandbox policy: `cwd` is read+write exactly as it is interactively, and reaching outside it still needs a `sandbox/nono.json` grant. Runs pass pi's `--print` and `--no-approve` so an unattended job never blocks on a trust prompt. Cron expressions constraining both day-of-month and day-of-week are rejected — cron ORs those fields while launchd and systemd both AND them. See [ARCHITECTURE.md](../../ARCHITECTURE.md#schedules) for the full format.
+A task run started from a terminal keeps its cwd. Timer install creates `~/.cradle/agents/<id>/tasks/<name>/work/` for that timer. Launches inside the agent's state directory pass `--no-context-files`. Every task run starts a fresh Pi conversation and stores its transcript under `tasks/<name>/sessions/` in the state directory, alongside its `<session_id>/tmp/` scratch directory. Each task run prunes entries in that sessions directory last modified more than 14 days ago. Interactive sessions use the top-level `sessions/`. Forward Pi flags with `cradle task run <dir> <name> -- <pi flags>`. Cradle reserves session selection and storage flags for task runs. See [ARCHITECTURE.md](../../ARCHITECTURE.md#tasks) for the full format.
 
 ### Global agent aliases (`~/.cradle/settings.json`)
 
@@ -129,11 +128,11 @@ The `dir` positional accepts a bare name instead of a path — `cradle run my-ag
 }
 ```
 
-The optional `cwd` sets the startup directory for `cradle run my-agent`; without it, the terminal's cwd is used. Like `path`, it accepts absolute, `~/`, and `$HOME/` paths. It must point to an existing directory, or the run fails before setup. It also determines the sandbox's project grant; a scheduled task's `cwd` takes precedence. `--dry-run` prints the effective cwd alongside the command. A bare name (no `/`, not `.`/`~`-led) checks the alias table first, falling back to the cwd-relative path (`./my-agent`) when no alias is defined — anything already path-shaped (`./x`, `../x`, `/abs/x`, `~/x`, `.`) is never looked up as an alias. See [ARCHITECTURE.md](../../ARCHITECTURE.md#global-agent-aliases) for the full resolution rules.
+The optional `cwd` sets the startup directory for `cradle run my-agent`; without it, the terminal's cwd is used. Like `path`, it accepts absolute, `~/`, and `$HOME/` paths. It must point to an existing directory, or the run fails before setup. It also determines the sandbox's project grant. Task runs started from a terminal keep its cwd. Installed timers launch from the task's `work/` directory under agent state. `--dry-run` prints the effective cwd alongside the command. A bare name (no `/`, not `.`/`~`-led) checks the alias table first, falling back to the cwd-relative path (`./my-agent`) when no alias is defined — anything already path-shaped (`./x`, `../x`, `/abs/x`, `~/x`, `.`) is never looked up as an alias. See [ARCHITECTURE.md](../../ARCHITECTURE.md#global-agent-aliases) for the full resolution rules.
 
-Sandbox precedence: `--no-sandbox` disables isolation; `--sandbox` forces it on; otherwise `sandbox/nono.json` controls it. Restrictive network flags (`--offline`/`--allow-host`) force isolation when the folder has not enabled it. With no sandbox configuration or restrictive flags, cradle runs bare `pi` with an OS-isolation warning. `--sandbox` uses the folder’s grants when present.
+Sandbox precedence: `--no-sandbox` disables isolation; `--sandbox` forces it on; otherwise `nono.json` controls it. Restrictive network flags (`--offline`/`--allow-host`) force isolation when the folder has not enabled it. With no sandbox configuration or restrictive flags, cradle runs bare `pi` with an OS-isolation warning. `--sandbox` uses the folder’s grants when present.
 
-Each sandboxed nono run generates its own profile at `~/.cradle/agents/<id>/nono-profile.json` — the built-in base merged with that agent's `sandbox/nono.json` grants — and points `nono run --profile` at it. There's no shared global profile and no separate setup step: an agent's whole sandbox posture lives in its own directory. To widen it (e.g. granting a tool's data dir), add a `sandbox/` folder to the agent with a `nono.json`:
+Each sandboxed nono run generates its own profile at `~/.cradle/agents/<id>/nono-profile.json` and points `nono run --profile` at it. Place `nono.json` in the agent root to extend the built-in base profile with grants such as tool data directories. The agent folder holds the policy, so no separate setup step is needed.
 
 ```json
 {
@@ -145,7 +144,7 @@ Each sandboxed nono run generates its own profile at `~/.cradle/agents/<id>/nono
 
 ### Network policy (`network`)
 
-Outbound network is **open by default within a sandboxed run**. A `network` block in `sandbox/nono.json` tightens it — the keys mirror nono's canonical [`network`](https://nono.sh/docs) profile fields, folded into the generated profile and enforced by nono (a local CONNECT/credential proxy that Seatbelt forces all egress through). Verified enforced on macOS Seatbelt:
+Outbound network is **open by default within a sandboxed run**. A `network` block in `nono.json` tightens it — the keys mirror nono's canonical [`network`](https://nono.sh/docs) profile fields, folded into the generated profile and enforced by nono (a local CONNECT/credential proxy that Seatbelt forces all egress through). Verified enforced on macOS Seatbelt:
 
 ```json
 {
@@ -166,11 +165,11 @@ Outbound network is **open by default within a sandboxed run**. A `network` bloc
 | `listen_port`     | TCP ports the agent may listen on.                                                               |
 | `network_profile` | Named nono network-policy profile (opaque pass-through; requires a host `network-policy.json`).  |
 
-An `allow_domain` allowlist blocks localhost too, so a local-model agent must list `localhost`/`127.0.0.1` **and** open its port (see [`examples/hello`](../../examples/hello), locked to Ollama on `localhost:11434`). CLI flags override the folder: `--offline` (full block) and repeatable `--allow-host <host>` (allowlist). Precedence: `--offline` > `--allow-host` > `sandbox/nono.json` > open. Requesting a network policy only means something inside the sandbox, so `--offline`/`--allow-host` force the sandbox on (same as `--sandbox`) unless `--no-sandbox` is passed explicitly, in which case cradle warns `network policy has no effect without the sandbox — pi runs with no network isolation (--sandbox to enforce it)` and nothing is enforced. cradle doesn't echo the resolved posture itself — run with `--verbose` to drop nono's `--silent` flag and see its own capabilities banner (grants + network mode), or read the generated per-agent profile (`nono-profile.json` in the agent's state dir). nono **fails closed** — a malformed `network` key or a platform that can't enforce proxy filtering makes the run refuse to start rather than silently ship an unenforced allowlist.
+An `allow_domain` allowlist blocks localhost too, so a local-model agent must list `localhost`/`127.0.0.1` **and** open its port (see [`examples/hello`](../../examples/hello), locked to Ollama on `localhost:11434`). CLI flags override the folder: `--offline` (full block) and repeatable `--allow-host <host>` (allowlist). Precedence: `--offline` > `--allow-host` > `nono.json` > open. Requesting a network policy only means something inside the sandbox, so `--offline`/`--allow-host` force the sandbox on (same as `--sandbox`) unless `--no-sandbox` is passed explicitly, in which case cradle warns `network policy has no effect without the sandbox — pi runs with no network isolation (--sandbox to enforce it)` and nothing is enforced. cradle doesn't echo the resolved posture itself — run with `--verbose` to drop nono's `--silent` flag and see its own capabilities banner (grants + network mode), or read the generated per-agent profile (`nono-profile.json` in the agent's state dir). nono **fails closed** — a malformed `network` key or a platform that can't enforce proxy filtering makes the run refuse to start rather than silently ship an unenforced allowlist.
 
 ### macOS Seatbelt escape hatch (`unsafe_macos_seatbelt_rules`)
 
-Some tools need OS capabilities the conservative base profile denies. `sandbox/nono.json` can append raw macOS Seatbelt rules — s-expressions merged verbatim after the base's rules (nono validates the syntax at load). Each one widens the OS sandbox, so audit them where they live: the folder's `sandbox/nono.json` or the generated per-agent profile (`nono-profile.json` in the agent's state dir) — nono's own capabilities banner (shown with `--verbose`) never lists seatbelt rules. Ignored on Linux.
+Some tools need OS capabilities the conservative base profile denies. `nono.json` can append raw macOS Seatbelt rules — s-expressions merged verbatim after the base's rules (nono validates the syntax at load). Each one widens the OS sandbox, so audit them where they live: the folder's `nono.json` or the generated per-agent profile (`nono-profile.json` in the agent's state dir) — nono's own capabilities banner (shown with `--verbose`) never lists seatbelt rules. Ignored on Linux.
 
 **Browser automation is the motivating case.** [agent-browser](https://agent-browser.dev/) + Chrome for Testing runs sandboxed under nono with a directory grant, a direct-child Unix socket grant, exactly two macOS rules, and Chrome's own `--no-sandbox` flag:
 
@@ -199,7 +198,7 @@ Some tools need OS capabilities the conservative base profile denies. `sandbox/n
 
 Chrome's **own** nested sandbox can't initialize inside nono's seatbelt (macOS forbids nesting), so its child processes need `--no-sandbox`. On every sandboxed run, cradle generates and loads `agent-browser-nono-fallback.ts` before package and agent extensions. On macOS it appends `--no-sandbox` to `AGENT_BROWSER_ARGS`; on every platform it maps nono's dynamically injected `HTTPS_PROXY`/`HTTP_PROXY` to `AGENT_BROWSER_PROXY`. Explicit agent-browser proxy configuration still wins. Unsandboxed runs do not load the fallback, so Chrome keeps its own sandbox. See [`examples/browser`](../../examples/browser) for the complete folder.
 
-An agent can declare `{ "sandbox": false }` in `sandbox/nono.json` to opt out. Cradle then runs pi bare and warns on every run. An explicit `--sandbox` flag forces isolation back on.
+An agent can declare `{ "sandbox": false }` in `nono.json` to opt out. Cradle then runs pi bare and warns on every run. An explicit `--sandbox` flag forces isolation back on.
 
 ## MCP servers
 

@@ -4,7 +4,7 @@ import { doctorExitCode, formatDoctorReport, normalizeVersionOutput, runDoctor }
 
 const allFound = { pi: '/shims/pi', nono: '/shims/nono', mise: '/shims/mise' };
 // Pinned so these assertions are deterministic on any CI/dev machine —
-// scheduleBackendBin's own platform branching is covered separately below.
+// timerBackendBin's own platform branching is covered separately below.
 const darwin = { platform: 'darwin' as const };
 
 describe('runDoctor', () => {
@@ -21,7 +21,7 @@ describe('runDoctor', () => {
     const missing = await runDoctor({ which: createWhichStub({ pi: '/p' }), ...darwin });
     expect(missing.find(check => check.name === 'nono')?.note).toContain('required for sandboxed runs');
     expect(missing.find(check => check.name === 'mise')?.note).toContain('recommended');
-    expect(missing.find(check => check.name === 'launchctl')?.note).toContain('recommended for `cradle schedule`');
+    expect(missing.find(check => check.name === 'launchctl')?.note).toContain('recommended for `cradle task install`');
     const present = await runDoctor({ which: createWhichStub({ ...allFound, launchctl: '/l' }), ...darwin });
     expect(present.find(check => check.name === 'nono')?.note).toBeUndefined();
     expect(present.find(check => check.name === 'mise')?.note).toBeUndefined();

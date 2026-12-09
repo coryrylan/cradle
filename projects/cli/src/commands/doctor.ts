@@ -36,21 +36,21 @@ interface DoctorDeps {
 const MISE_RECOMMENDED_NOTE =
   'recommended: the supported way to install pi/nono — cradle resolves them from mise shims and the sandbox profile assumes a mise-managed install';
 const NONO_SANDBOX_NOTE =
-  'required for sandboxed runs (a folder declaring sandbox/nono.json, or --sandbox/--offline/--allow-host); not needed otherwise';
-const LAUNCHD_SCHEDULE_NOTE =
-  'recommended for `cradle schedule`: installs schedule/*.md tasks as launchd LaunchAgents; not needed otherwise';
-const SYSTEMD_SCHEDULE_NOTE =
-  'recommended for `cradle schedule`: installs schedule/*.md tasks as systemd --user timers; not needed otherwise';
+  'required for sandboxed runs (a folder declaring nono.json, or --sandbox/--offline/--allow-host); not needed otherwise';
+const LAUNCHD_TIMER_NOTE =
+  'recommended for `cradle task install`: manages scheduled tasks through launchd LaunchAgents';
+const SYSTEMD_TIMER_NOTE =
+  'recommended for `cradle task install`: manages scheduled tasks through systemd --user timers';
 
-/** The scheduling backend bin for a platform, or `null` where `cradle schedule` has no supported backend (skip the check entirely). */
-function scheduleBackendBin(platform: NodeJS.Platform): 'launchctl' | 'systemctl' | null {
+/** The timer manager binary for the current platform, if supported. */
+function timerBackendBin(platform: NodeJS.Platform): 'launchctl' | 'systemctl' | null {
   if (platform === 'darwin') return 'launchctl';
   if (platform === 'linux') return 'systemctl';
   return null;
 }
 
-function scheduleBackendNote(bin: 'launchctl' | 'systemctl'): string {
-  return bin === 'launchctl' ? LAUNCHD_SCHEDULE_NOTE : SYSTEMD_SCHEDULE_NOTE;
+function timerBackendNote(bin: 'launchctl' | 'systemctl'): string {
+  return bin === 'launchctl' ? LAUNCHD_TIMER_NOTE : SYSTEMD_TIMER_NOTE;
 }
 
 /** A recommended (not required) check: `found`/`version` from the probe, `note` attached only when missing. */
@@ -62,19 +62,19 @@ interface ProbedBins {
   readonly piPath: string | null;
   readonly nonoPath: string | null;
   readonly misePath: string | null;
-  readonly scheduleBin: 'launchctl' | 'systemctl' | null;
-  readonly schedulePath: string | null;
+  readonly timerBin: 'launchctl' | 'systemctl' | null;
+  readonly timerPath: string | null;
 }
 
 function probeBins(deps: DoctorDeps): ProbedBins {
   const find = (bin: string): string | null => lookupBin(bin, deps.which);
-  const scheduleBin = scheduleBackendBin(deps.platform ?? process.platform);
+  const timerBin = timerBackendBin(deps.platform ?? process.platform);
   return {
     piPath: find('pi'),
     nonoPath: find('nono'),
     misePath: find('mise'),
-    scheduleBin,
-    schedulePath: scheduleBin !== null ? find(scheduleBin) : null
+    timerBin,
+    timerPath: timerBin !== null ? find(timerBin) : null
   };
 }
 
@@ -82,25 +82,25 @@ function probeBins(deps: DoctorDeps): ProbedBins {
  * Probe the environment cradle depends on: `pi` (always required), `nono`
  * (required only for sandboxed runs), `mise`
  * (recommended toolchain manager), and the platform's scheduling backend
- * (`launchctl`/`systemctl`, recommended for `cradle schedule`; skipped
+ * (`launchctl`/`systemctl`, recommended for `cradle task install`; skipped
  * entirely on a platform with neither).
  */
 export async function runDoctor(deps: DoctorDeps = {}): Promise<DoctorCheck[]> {
   const version = async (found: string | null): Promise<string | null> =>
     found !== null && deps.readVersion ? deps.readVersion(found) : null;
   const bins = probeBins(deps);
-  const [piVersion, nonoVersion, miseVersion, scheduleVersion] = await Promise.all([
+  const [piVersion, nonoVersion, miseVersion, timerVersion] = await Promise.all([
     version(bins.piPath),
     version(bins.nonoPath),
     version(bins.misePath),
-    version(bins.schedulePath)
+    version(bins.timerPath)
   ]);
   return [
     { name: 'pi', required: true, found: bins.piPath, version: piVersion },
     optionalCheck('nono', bins.nonoPath, nonoVersion, NONO_SANDBOX_NOTE),
     optionalCheck('mise', bins.misePath, miseVersion, MISE_RECOMMENDED_NOTE),
-    ...(bins.scheduleBin !== null
-      ? [optionalCheck(bins.scheduleBin, bins.schedulePath, scheduleVersion, scheduleBackendNote(bins.scheduleBin))]
+    ...(bins.timerBin !== null
+      ? [optionalCheck(bins.timerBin, bins.timerPath, timerVersion, timerBackendNote(bins.timerBin))]
       : [])
   ];
 }

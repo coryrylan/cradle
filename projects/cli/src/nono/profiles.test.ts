@@ -105,7 +105,7 @@ describe('buildProfileJson', () => {
     ]);
   });
 
-  it('folds the agent’s sandbox/nono.json grants in, expanding ~ and $HOME', () => {
+  it('folds the agent’s nono.json grants in, expanding ~ and $HOME', () => {
     const profile = build({
       grants: {
         read: ['~/data', '/etc/certs'],

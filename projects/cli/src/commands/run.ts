@@ -1,9 +1,9 @@
 // Load an agent folder, plan its pi launch and optional nono profile, then
 // materialize generated files and packages before spawning.
 
-import { exists, mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { exists, lstat, mkdir, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 import { resolveAgentRef } from '../agent/aliases.js';
 import {
@@ -12,16 +12,20 @@ import {
 } from '../agent/extensions/agent-browser-nono-fallback.js';
 import { emitProvidersExtension } from '../agent/extensions/providers.js';
 import { emitMcpExtension, MCP_EXTENSION_FILE } from '../agent/extensions/mcp.js';
+import {
+  emitSessionWorkspaceExtension,
+  SESSION_WORKSPACE_EXTENSION_FILE
+} from '../agent/extensions/session-workspace.js';
 import { loadAgentFolder, type AgentFolder, type AgentNetwork } from '../agent/folder.js';
 import { composeArgv, type LaunchSpec } from '../agent/launch.js';
 import { emitPackagesManifest, resolvePackageEntries, type NpmPackageSpec } from '../agent/packages.js';
-import { loadSchedules, missingScheduleDirError, unknownScheduleMessage, type Schedule } from '../agent/schedules.js';
-import { stateDirFor, statePaths } from '../agent/state.js';
+import { loadTasks, missingTasksDirError, unknownTaskMessage } from '../agent/tasks.js';
+import { stateDirFor, statePaths, stateRootFor, taskStatePaths } from '../agent/state.js';
 import { getTerminalIntegrations, type TerminalIntegrations } from '../agent/terminal-integrations.js';
 import { resolveLinkedGitDir } from '../nono/linked-git-dir.js';
 import { AGENT_PROFILE_FILE, buildProfileJson, findDegenerateSandboxCwd } from '../nono/profiles.js';
 import { installTree, readTextIfExists, type TreeFile } from '../setup/install.js';
-import { getErrorMessage, trimHostEntries } from '../setup/utils.js';
+import { getErrorMessage, hasErrorCode, trimHostEntries } from '../setup/utils.js';
 import { requireBin, type WhichFn } from '../util/which.js';
 
 export interface RunFlags {
@@ -37,17 +41,15 @@ export interface RunFlags {
   /** `--verbose` → show nono's full sandbox capabilities banner instead of the one-line status. */
   readonly verbose?: boolean;
   /**
-   * A `schedule/<task>.md` slug to run headless instead of starting an
-   * interactive session. The named schedule's `cwd` replaces the run's
-   * effective working directory (see `RunPlan.cwd`), and its body is appended
+   * The filename of a headless prompt in `tasks/`, without the extension.
+   * Task runs start a new Pi session with task-specific storage. The body is appended
    * to the launch passthrough as `--print --name <name> --no-approve --
    * <prompt>`, after any user `--` passthrough so it always terminates the
-   * argv. Set only by `cradle schedule run` — and therefore by the OS timers,
+   * argv. Set only by `cradle task run` — and therefore by the OS timers,
    * whose composed argv is exactly that command (see `schedule/launchd.ts`
-   * and `schedule/systemd.ts`). There is deliberately no `--schedule` flag on
-   * `cradle run`: two spellings of one action is one too many.
+   * and `schedule/systemd.ts`).
    */
-  readonly schedule?: string;
+  readonly task?: string;
 }
 
 interface RunDeps {
@@ -97,12 +99,11 @@ export interface RunPlan {
    */
   readonly launch: LaunchSpec;
   /**
-   * The effective working directory: the terminal cwd, a named alias's cwd,
-   * or `flags.schedule`'s `Schedule.cwd` (highest precedence). Callers spawn here — `cli.ts`
-   * passes it to `runForeground` — since a scheduled run's launchd/systemd
-   * invocation carries no shell `cd` of its own.
+   * The launch cwd, which a named alias can override for regular runs.
    */
   readonly cwd: string;
+  /** Set for task runs, which prune their own session storage before launch. */
+  readonly task?: string;
   readonly dryRun: boolean;
 }
 
@@ -119,45 +120,60 @@ export async function planRun(flags: RunFlags, deps: RunDeps = {}): Promise<RunP
   const baseCwd = deps.cwd ?? process.cwd();
   const { dir, cwd: aliasCwd, warnings: refWarnings } = await resolveAgentRef(flags.dir, { home, cwd: baseCwd });
   const folder = await loadAgentFolder(dir);
-  const scheduled = await resolveScheduledRun(flags, folder, home, aliasCwd ?? baseCwd);
-  if (aliasCwd !== undefined && flags.schedule === undefined) await assertAliasCwd(aliasCwd, flags.dir);
-  const stateDir = stateDirFor(folder.dir, home);
-  const { extensionsDir, sessionsDir, miseCacheDir } = statePaths(stateDir);
+  const stateDir = stateDirFor(folder.dir, stateRootFor(home, baseCwd));
+  const taskRun = await resolveTaskRun(flags, folder);
+  const cwd = flags.task === undefined ? (aliasCwd ?? baseCwd) : baseCwd;
+  if (aliasCwd !== undefined && flags.task === undefined) await assertAliasCwd(aliasCwd, flags.dir);
+  const paths = statePaths(stateDir, flags.task);
   const posture = resolvePosture(flags, folder);
   const dryRun = flags.dryRun ?? false;
-  const bins = resolveBins(posture.sandbox, dryRun, deps.which);
   const launch = await buildLaunch({
     home,
     deps,
     folder,
     flags,
-    passthrough: scheduled.passthrough,
+    passthrough: taskRun.passthrough,
     sandbox: posture.sandbox,
-    bins,
+    bins: resolveBins(posture.sandbox, dryRun, deps.which),
     stateDir,
-    extensionsDir,
-    sessionsDir,
-    miseCacheDir
+    noContextFiles: await isStateCwd(stateDir, cwd),
+    ...paths
   });
   const profile = await buildProfile({
     posture,
     folder,
     home,
-    cwd: scheduled.cwd,
+    cwd,
     stateDir,
     profilePath: launch.profilePath,
     terminalIntegrations: launch.terminalIntegrations
   });
-  const packages = buildPackagesPlan(folder, stateDir);
   return {
     files: emitExtensionFiles(folder, posture.sandbox),
-    warnings: [...refWarnings, ...scheduled.warnings, ...posture.warnings],
+    warnings: [...refWarnings, ...taskRun.warnings, ...posture.warnings],
     profile,
-    packages,
+    packages: buildPackagesPlan(folder, stateDir),
     launch,
-    cwd: scheduled.cwd,
+    cwd,
+    ...(flags.task !== undefined ? { task: flags.task } : {}),
     dryRun
   };
+}
+
+function includesCwd(stateDir: string, cwd: string): boolean {
+  const path = relative(stateDir, cwd);
+  return path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
+}
+
+async function isStateCwd(stateDir: string, cwd: string): Promise<boolean> {
+  if (includesCwd(stateDir, cwd)) return true;
+  try {
+    const [realState, realCwd] = await Promise.all([realpath(stateDir), realpath(cwd)]);
+    return includesCwd(realState, realCwd);
+  } catch (error) {
+    if (hasErrorCode(error, 'ENOENT') || hasErrorCode(error, 'ENOTDIR')) return false;
+    throw error;
+  }
 }
 
 async function assertAliasCwd(cwd: string, name: string): Promise<void> {
@@ -165,57 +181,54 @@ async function assertAliasCwd(cwd: string, name: string): Promise<void> {
   throw new Error(`Alias "${name}" cwd is not a directory: ${cwd}`);
 }
 
-interface ScheduledRunPlan {
-  /** `Schedule.cwd` when `--schedule` resolved one, the alias cwd or terminal cwd otherwise. */
-  readonly cwd: string;
-  /** `flags.passthrough` as-is, or with the schedule's headless invocation appended. */
+interface TaskRunPlan {
+  /** `flags.passthrough` as-is, or with the task's headless invocation appended. */
   readonly passthrough: readonly string[];
   readonly warnings: readonly string[];
 }
 
+// Pi's session selectors can also change cwd. Task runs own session selection and storage.
+const TASK_SESSION_FLAGS = new Set([
+  '--',
+  '--no-session',
+  '--session-dir',
+  '--session',
+  '--session-id',
+  '--continue',
+  '-c',
+  '--resume',
+  '-r',
+  '--fork'
+]);
+
 /**
- * Resolve `flags.schedule` (`--schedule <task>`) against the folder's
- * `schedule/` dir, folding the result onto `baseCwd`/`flags.passthrough` so
- * `planRun` never branches on whether a schedule was requested. Requires
- * `folder.scheduleDir` and a matching slug — both hard errors, since a
- * scheduled run that silently falls back to an interactive session would
+ * Resolve the task in the folder's `tasks/` directory and add its prompt
+ * to the Pi arguments. Requires
+ * `folder.tasksDir` and a matching slug — both hard errors, since a
+ * task run that silently falls back to an interactive session would
  * hang a headless invocation forever.
  */
-async function resolveScheduledRun(
-  flags: RunFlags,
-  folder: AgentFolder,
-  home: string,
-  baseCwd: string
-): Promise<ScheduledRunPlan> {
-  const unscheduled: ScheduledRunPlan = { cwd: baseCwd, passthrough: flags.passthrough ?? [], warnings: [] };
-  if (flags.schedule === undefined) return unscheduled;
-  if (folder.scheduleDir === null) {
-    throw await missingScheduleDirError(folder.dir);
-  }
-  const { schedules, warnings } = await loadSchedules(folder.scheduleDir, home);
-  const schedule = schedules.find(candidate => candidate.slug === flags.schedule);
-  if (schedule === undefined) {
-    throw new Error(unknownScheduleMessage(flags.schedule, schedules));
-  }
-  return {
-    cwd: schedule.cwd,
-    passthrough: [
-      ...unscheduled.passthrough,
-      '--print',
-      '--name',
-      schedule.name,
-      '--no-approve',
-      '--',
-      schedule.prompt
-    ],
-    warnings: [...warnings, ...(await missingScheduleCwdWarning(schedule))]
+async function resolveTaskRun(flags: RunFlags, folder: AgentFolder): Promise<TaskRunPlan> {
+  const interactive: TaskRunPlan = {
+    passthrough: flags.passthrough ?? [],
+    warnings: []
   };
-}
-
-/** A schedule's cwd is read lazily on every run — worth catching now, not at 9am when the timer fires into a missing directory. */
-async function missingScheduleCwdWarning(schedule: Schedule): Promise<readonly string[]> {
-  if (await exists(schedule.cwd)) return [];
-  return [`schedule "${schedule.slug}" cwd does not exist: ${schedule.cwd}`];
+  if (flags.task === undefined) return interactive;
+  if (folder.tasksDir === null) {
+    throw missingTasksDirError(folder.dir);
+  }
+  const { tasks, warnings } = await loadTasks(folder.tasksDir);
+  const task = tasks.find(candidate => candidate.slug === flags.task);
+  if (task === undefined) {
+    throw new Error(unknownTaskMessage(flags.task, tasks));
+  }
+  const conflict = interactive.passthrough.find(arg => TASK_SESSION_FLAGS.has(arg));
+  if (conflict !== undefined)
+    throw new Error(`Task runs manage their own sessions. Remove "${conflict}" from Pi passthrough.`);
+  return {
+    passthrough: [...interactive.passthrough, '--print', '--name', task.name, '--no-approve', '--', task.prompt],
+    warnings
+  };
 }
 
 interface LaunchContext {
@@ -223,7 +236,7 @@ interface LaunchContext {
   readonly deps: RunDeps;
   readonly folder: AgentFolder;
   readonly flags: RunFlags;
-  /** The resolved passthrough — `flags.passthrough` plain, or with a `--schedule` invocation appended (see `resolveScheduledRun`). */
+  /** Passthrough arguments, including the headless flags and prompt for a task run. */
   readonly passthrough: readonly string[];
   readonly sandbox: boolean;
   readonly bins: ResolvedBins;
@@ -231,6 +244,7 @@ interface LaunchContext {
   readonly extensionsDir: string;
   readonly sessionsDir: string;
   readonly miseCacheDir: string;
+  readonly noContextFiles: boolean;
 }
 
 /** Resolve the generated-extension paths and profile path into the `LaunchSpec` `composeArgv` consumes. */
@@ -241,12 +255,13 @@ async function buildLaunch(ctx: LaunchContext): Promise<LaunchSpec> {
       home: ctx.home,
       env: ctx.deps.env ?? process.env,
       platform: ctx.deps.platform ?? process.platform,
-      enabled: flags.schedule === undefined
+      enabled: flags.task === undefined
     }),
     folder,
     stateDir,
     extensionsDir,
     sessionsDir,
+    noContextFiles: ctx.noContextFiles,
     miseCacheDir,
     sandbox,
     passthrough,
@@ -288,7 +303,7 @@ function resolvePosture(flags: RunFlags, folder: AgentFolder): ResolvedPosture {
 }
 
 /**
- * Precedence: `--offline` > `--allow-host` > sandbox/nono.json network > open default. CLI flags REPLACE the folder network
+ * Precedence: `--offline` > `--allow-host` > nono.json network > open default. CLI flags REPLACE the folder network
  * (no merge) so the effective posture is always unambiguous.
  */
 function resolveNetwork(flags: RunFlags, folder: AgentFolder, warnings: string[]): AgentNetwork | undefined {
@@ -338,8 +353,7 @@ function resolveSandbox(flags: RunFlags, folder: AgentFolder): Pick<ResolvedPost
   if (flags.noSandbox === false || folder.sandbox.posture === 'enabled') {
     return { sandbox: true, warnings: folder.warnings };
   }
-  const reason =
-    folder.sandbox.posture === 'disabled' ? 'sandbox disabled by sandbox/nono.json' : 'sandbox/nono.json not found';
+  const reason = folder.sandbox.posture === 'disabled' ? 'sandbox disabled by nono.json' : 'nono.json not found';
   if (hasRestrictiveNetworkFlags(flags)) {
     return {
       sandbox: true,
@@ -381,6 +395,7 @@ export async function materializeRun(
     throw new Error(`Failed to write agent extensions: ${getErrorMessage(error)}`, { cause: error });
   }
   await mkdir(plan.launch.sessionsDir, { recursive: true });
+  if (plan.task !== undefined) await pruneTaskSessions(plan.launch.stateDir, plan.task);
   if (plan.profile !== null) {
     await mkdir(dirname(plan.profile.path), { recursive: true });
     await writeFile(plan.profile.path, plan.profile.content, 'utf8');
@@ -388,6 +403,27 @@ export async function materializeRun(
   return plan.packages === null
     ? { argv: composeArgv(plan.launch), warnings: [] }
     : await installAndResolvePackages(plan.packages, plan.launch, deps);
+}
+
+const TASK_SESSION_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
+
+async function pruneTaskSessions(stateDir: string, task: string): Promise<void> {
+  const canonicalStateDir = await realpath(stateDir);
+  const { sessionsDir } = taskStatePaths(canonicalStateDir, task);
+  if (relative(sessionsDir, await realpath(sessionsDir)) !== '') {
+    throw new Error(`Cannot prune task sessions through a symlink: ${sessionsDir}`);
+  }
+  const cutoff = Date.now() - TASK_SESSION_RETENTION_MS;
+  const entries = await readdir(sessionsDir);
+  await Promise.all(entries.map(entry => pruneSessionEntry(join(sessionsDir, entry), cutoff)));
+}
+
+async function pruneSessionEntry(path: string, cutoff: number): Promise<void> {
+  try {
+    if ((await lstat(path)).mtimeMs < cutoff) await rm(path, { recursive: true, force: true });
+  } catch (error) {
+    if (!hasErrorCode(error, 'ENOENT')) throw error;
+  }
 }
 
 /** Skip a reinstall when the manifest is unchanged and `node_modules` already exists — npm install is not free. */
@@ -491,6 +527,7 @@ async function buildProfile(ctx: ProfileContext): Promise<RunPlan['profile']> {
 
 function emitExtensionFiles(folder: AgentFolder, sandbox: boolean): TreeFile[] {
   return [
+    { rel: SESSION_WORKSPACE_EXTENSION_FILE, content: emitSessionWorkspaceExtension() },
     ...(folder.providersJson !== null
       ? [
           {

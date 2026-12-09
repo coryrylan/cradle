@@ -7,7 +7,7 @@
 
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 
 export interface StatePaths {
   readonly extensionsDir: string;
@@ -25,22 +25,29 @@ export function agentId(absDir: string): string {
   return `${name === '' ? 'agent' : name}-${hash}`;
 }
 
-/** Where an agent's runtime state lives. Override the root via `CRADLE_STATE_DIR` (or the `stateRoot` param). */
-export function stateDirFor(
-  absDir: string,
+/** Resolve the state root against the caller's cwd before any launch cwd override. */
+export function stateRootFor(
   home: string = homedir(),
-  stateRoot: string | undefined = process.env.CRADLE_STATE_DIR
+  cwd: string = process.cwd(),
+  override: string | undefined = process.env.CRADLE_STATE_DIR
 ): string {
-  // `||` on purpose: an empty CRADLE_STATE_DIR must fall back to ~/.cradle,
-  // not become a cwd-relative state root that the sandbox profile then grants.
-  const root = stateRoot || join(home, '.cradle');
-  return join(root, 'agents', agentId(absDir));
+  return resolve(cwd, override || join(home, '.cradle'));
 }
 
-export function statePaths(stateDir: string): StatePaths {
+export function stateDirFor(absDir: string, stateRoot: string): string {
+  return join(stateRoot, 'agents', agentId(absDir));
+}
+
+export function taskStatePaths(stateDir: string, slug: string): { cwd: string; sessionsDir: string; logPath: string } {
+  const tasksDir = join(stateDir, 'tasks');
+  const taskDir = join(tasksDir, slug);
+  return { cwd: join(taskDir, 'work'), sessionsDir: join(taskDir, 'sessions'), logPath: join(tasksDir, `${slug}.log`) };
+}
+
+export function statePaths(stateDir: string, task?: string): StatePaths {
   return {
     extensionsDir: join(stateDir, 'extensions'),
-    sessionsDir: join(stateDir, 'sessions'),
+    sessionsDir: task === undefined ? join(stateDir, 'sessions') : taskStatePaths(stateDir, task).sessionsDir,
     miseCacheDir: join(stateDir, 'mise-cache')
   };
 }

@@ -1,11 +1,11 @@
 // Loader/validator for the agent folder format (see /ARCHITECTURE.md). A folder
 // with a SYSTEM.md or APPEND_SYSTEM.md is a complete agent; settings.json,
-// models.json, mcp.json, skills/, extensions/, and sandbox/nono.json
+// models.json, mcp.json, skills/, extensions/, and nono.json
 // are optional. A folder with neither system-prompt file or an invalid config
 // can fail to load. Unknown keys are reported as warnings.
 
 import type { Dirent } from 'node:fs';
-import { lstat, readdir, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import { readPackageSpecs, type NpmPackageSpec } from './packages.js';
@@ -74,22 +74,22 @@ export type AgentSandboxPosture = 'unconfigured' | 'enabled' | 'disabled';
 
 export interface AgentSandbox {
   /**
-   * The sandbox/nono.json posture: absent means 'unconfigured';
+   * The nono.json posture: absent means 'unconfigured';
    * otherwise its sandbox key controls whether isolation is enabled.
    */
   readonly posture: AgentSandboxPosture;
   readonly network?: AgentNetwork;
   readonly filesystem: AgentSandboxGrants;
-  /** The command policy object from `sandbox/nono.json`; nono validates the nested rules. */
+  /** The command policy object from `nono.json`; nono validates the nested rules. */
   readonly commandPolicies?: Readonly<Record<string, JsonValue>>;
   /**
-   * Raw macOS Seatbelt s-expression rules from `sandbox/nono.json`'s
+   * Raw macOS Seatbelt s-expression rules from `nono.json`'s
    * `unsafe_macos_seatbelt_rules`, merged verbatim after the base profile's
    * rules (see nono/profiles.ts). The escape hatch a browser agent uses to let
    * Chrome register its crashpad Mach service and open IOKit — capabilities the
    * default profile denies. Named "unsafe" because each rule widens the OS
    * sandbox; nono's startup banner does not list seatbelt rules, so review a
-   * folder's `sandbox/nono.json` or the generated profile to audit them.
+   * folder's `nono.json` or the generated profile to audit them.
    */
   readonly unsafeMacosSeatbeltRules: readonly string[];
 }
@@ -110,11 +110,11 @@ export interface AgentFolder {
   /** Serialized `mcpServers` from mcp.json; Pi validates each server when registered. */
   readonly mcpServersJson: string | null;
   readonly skillsDir: string | null;
-  /** `schedule/` dir, `null` when absent. Parsing is lazy — see `./schedules.js`'s `loadSchedules`. */
-  readonly scheduleDir: string | null;
+  /** `tasks/` dir, `null` when absent. Parsing is lazy — see `./tasks.js`'s `loadTasks`. */
+  readonly tasksDir: string | null;
   /** pi-native extensions (top-level `extensions/*.ts` plus each subdir's `index.ts`), absolute paths. */
   readonly extensionFiles: readonly string[];
-  /** `sandbox/nono.json`'s declared posture — the Seatbelt/bubblewrap backend. */
+  /** `nono.json`'s declared posture — the Seatbelt/bubblewrap backend. */
   readonly sandbox: AgentSandbox;
   readonly warnings: readonly string[];
 }
@@ -128,9 +128,9 @@ const KNOWN_ENTRIES = new Set([
   'models.json',
   'mcp.json',
   'skills',
-  'schedule',
+  'tasks',
   'extensions',
-  'sandbox'
+  'nono.json'
 ]);
 const REPO_ENTRIES = new Set(['.git', '.gitignore', '.DS_Store', 'README.md', 'LICENSE']);
 const EMPTY_GRANTS: AgentSandboxGrants = { read: [], write: [], allow: [], unixSocket: [], unixSocketDirBind: [] };
@@ -155,7 +155,7 @@ export async function loadAgentFolder(dir: string): Promise<AgentFolder> {
 
   const warnings: string[] = [];
   warnUnknownEntries(entries, warnings);
-  const sandbox = await loadSandbox(abs, byName.get('sandbox'), warnings);
+  const sandbox = await loadSandbox(abs, byName.has('nono.json'), warnings);
   return {
     dir: abs,
     systemFilePath: hasSystem ? join(abs, 'SYSTEM.md') : null,
@@ -164,7 +164,7 @@ export async function loadAgentFolder(dir: string): Promise<AgentFolder> {
     providersJson: await loadProviders(abs, byName.has('models.json'), warnings),
     mcpServersJson: await loadMcpServers(abs, byName.has('mcp.json'), warnings),
     skillsDir: await resolveFolderDir(abs, byName.get('skills'), 'skills', warnings),
-    scheduleDir: await resolveFolderDir(abs, byName.get('schedule'), 'schedule', warnings),
+    tasksDir: await resolveFolderDir(abs, byName.get('tasks'), 'tasks', warnings),
     extensionFiles: await loadExtensions(abs, byName.get('extensions'), warnings),
     sandbox,
     warnings
@@ -210,18 +210,8 @@ function warnUnknownEntries(entries: readonly Dirent[], warnings: string[]): voi
     warnings.push(`reserved for a future cradle release, ignored: ${reserved.join(', ')}`);
   }
   if (unknown.length > 0) {
-    warnings.push(`not part of the agent folder format, ignored: ${unknown.join(', ')}${pluralHint(unknown)}`);
+    warnings.push(`not part of the agent folder format, ignored: ${unknown.join(', ')}`);
   }
-}
-
-/**
- * `schedules/` is the intuitive guess for a directory holding many schedules,
- * so name the singular rather than leaving the author to spot it in the spec —
- * the same targeted-hint precedent as the `AGENTS.md` rename and the removed
- * `net` key.
- */
-function pluralHint(unknown: readonly string[]): string {
-  return unknown.includes('schedules') ? ' — did you mean schedule/ (singular)?' : '';
 }
 
 /**
@@ -358,7 +348,7 @@ function fillModelCostDefaults(providers: { readonly [key: string]: JsonValue })
   );
 }
 
-/** A folder-format directory entry (`skills/`, `schedule/`): absent is fine, present-but-not-a-directory warns away. */
+/** A folder-format directory entry (`skills/`, `tasks/`): absent is fine, present-but-not-a-directory warns away. */
 async function resolveFolderDir(
   abs: string,
   entry: Dirent | undefined,
@@ -399,20 +389,10 @@ async function loadExtensions(abs: string, entry: Dirent | undefined, warnings: 
   return candidates.filter((file): file is string => file !== null);
 }
 
-async function loadSandbox(abs: string, entry: Dirent | undefined, warnings: string[]): Promise<AgentSandbox> {
-  if (!entry) return EMPTY_SANDBOX;
-  if (!(await isDirectoryEntry(abs, entry))) {
-    warnings.push('sandbox must be a directory — ignored');
-    return EMPTY_SANDBOX;
-  }
-  const path = join(abs, 'sandbox', 'nono.json');
-  const json = await readSandboxJson(path);
-  if (json !== undefined) return readNonoSandbox(json, path, warnings);
-  warnings.push('sandbox/ has no nono.json — sandboxing stays off unless --sandbox is passed');
-  return EMPTY_SANDBOX;
-}
-
-function readNonoSandbox(json: { readonly [key: string]: JsonValue }, path: string, warnings: string[]): AgentSandbox {
+async function loadSandbox(abs: string, present: boolean, warnings: string[]): Promise<AgentSandbox> {
+  if (!present) return EMPTY_SANDBOX;
+  const path = join(abs, 'nono.json');
+  const json = await readJsonObject(path);
   const enabled = readBooleanKey(json, 'sandbox', path, warnings);
   const network = readNetwork(json, path, warnings);
   const commandPolicies = json['command_policies'];
@@ -435,30 +415,6 @@ function readNonoSandbox(json: { readonly [key: string]: JsonValue }, path: stri
     filesystem: readGrants(json['filesystem'], path, warnings),
     unsafeMacosSeatbeltRules: readSeatbeltRules(json['unsafe_macos_seatbelt_rules'], path, warnings)
   };
-}
-
-/**
- * Read + parse sandbox/nono.json once, through
- * the same friendly-error path as settings.json/models.json
- * (`readJsonObject` — the file may be an unreadable directory or a broken
- * symlink, and both need path-named errors, not a raw fs error or a silent
- * "absent"). `undefined` only when nothing exists at `path` at all: this file
- * gates whether the run is sandboxed, so a dangling symlink must fail loudly
- * rather than read as "no sandbox config".
- */
-async function readSandboxJson(path: string): Promise<{ readonly [key: string]: JsonValue } | undefined> {
-  return (await pathExists(path)) ? readJsonObject(path) : undefined;
-}
-
-/** `lstat` doesn't follow symlinks, so a dangling symlink still reports as present. */
-async function pathExists(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch (error) {
-    if (hasErrorCode(error, 'ENOENT')) return false;
-    throw error;
-  }
 }
 
 /** The old `net: "allow" | "block"` key was removed; point authors at `network`. */

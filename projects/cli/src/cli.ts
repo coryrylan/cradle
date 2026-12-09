@@ -8,13 +8,7 @@ import pkg from '../package.json' with { type: 'json' };
 import { composeArgv, composeEnv } from './agent/launch.js';
 import { doctorExitCode, formatDoctorReport, normalizeVersionOutput, runDoctor } from './commands/doctor.js';
 import { materializeRun, planRun, type RunFlags, type RunPlan } from './commands/run.js';
-import {
-  formatScheduleList,
-  materializeSchedule,
-  planSchedule,
-  type ScheduleFlags,
-  type SchedulePlan
-} from './commands/schedule.js';
+import { formatTaskList, materializeTask, planTask, type TaskFlags, type TaskPlan } from './commands/task.js';
 import { quoteCommandPart } from './setup/utils.js';
 import { styleWarning } from './util/style.js';
 import { runCaptureAll, runForeground, runInstall } from './util/proc.js';
@@ -40,7 +34,7 @@ cli.command(
 
 cli.command(
   'run [dir]',
-  'run an agent folder with pi, sandboxed when sandbox/nono.json is present',
+  'run an agent folder with pi, sandboxed when nono.json is present',
   builder =>
     builder
       .positional('dir', {
@@ -60,7 +54,7 @@ cli.command(
       .option('sandbox', {
         type: 'boolean',
         description:
-          'run sandboxed (--sandbox forces it when no sandbox/ file enables one or the folder opts out; --no-sandbox disables)'
+          'run sandboxed (--sandbox forces it when no nono.json enables it or the folder opts out; --no-sandbox disables)'
       })
       .option('verbose', {
         type: 'boolean',
@@ -74,7 +68,7 @@ cli.command(
       })
       .epilogue('Everything after `--` is forwarded to pi.'),
   async argv => {
-    const passthrough = ((argv['--'] as readonly unknown[] | undefined) ?? []).map(String);
+    const passthrough = readPiPassthrough(argv['--']);
     const allowHost = ((argv.allowHost as readonly unknown[] | undefined) ?? []).map(String);
     const flags: RunFlags = {
       dir: argv.dir,
@@ -90,51 +84,55 @@ cli.command(
 );
 
 cli.command(
-  'schedule <action> [dir] [task]',
-  'manage schedule/*.md tasks as launchd (macOS) / systemd --user (Linux) timers',
+  'task <action> [dir] [name]',
+  'run tasks/*.md prompts and manage their optional launchd or systemd timers',
   builder =>
     builder
       .positional('action', {
         type: 'string',
         choices: ['list', 'install', 'remove', 'run'] as const,
         demandOption: true,
-        describe: 'list every schedule, install/remove their timers, or run one now'
+        describe: 'list every task, install/remove their timers, or run one now'
       })
       .positional('dir', {
         type: 'string',
         default: '.',
         describe: 'agent folder, or a name from ~/.cradle/settings.json (default: .)'
       })
-      .positional('task', {
+      .positional('name', {
         type: 'string',
-        describe:
-          'schedule slug — required for `run`; an optional filter for `install`/`remove` (default: every schedule)'
+        describe: 'task filename without .md — required for `run`, optional for `install` and `remove`'
       })
       .option('dry-run', {
         type: 'boolean',
         default: false,
-        description: 'install/remove: print what would change, touch nothing'
+        description: 'install/remove/run: preview without making changes'
       }),
   async argv => {
     // `run` is the task itself, not timer management: it goes through the same
     // pipeline an interactive `cradle run` uses, which is exactly what an
     // installed timer invokes. Everything else manages the timers.
     if (argv.action === 'run') {
-      if (argv.task === undefined) {
-        reportError(new Error('A task slug is required: cradle schedule run <dir> <task>'));
+      if (argv.name === undefined) {
+        reportError(new Error('A task name is required: cradle task run <dir> <name>'));
         return;
       }
-      await executeRun({ dir: argv.dir, schedule: argv.task });
+      const passthrough = readPiPassthrough(argv['--']);
+      await executeRun({ dir: argv.dir, task: argv.name, dryRun: argv.dryRun, passthrough });
       return;
     }
-    await executeSchedule({
+    await executeTask({
       dir: argv.dir,
       action: argv.action,
-      ...(argv.task !== undefined ? { slug: argv.task } : {}),
+      ...(argv.name !== undefined ? { slug: argv.name } : {}),
       ...(argv.dryRun ? { dryRun: true } : {})
     });
   }
 );
+
+function readPiPassthrough(value: unknown): string[] {
+  return Array.isArray(value) ? value.map(String) : [];
+}
 
 cli.command(
   'doctor',
@@ -170,19 +168,19 @@ async function executeRun(flags: RunFlags): Promise<void> {
 
 // Same one-line-error contract as `executeRun` — a rejection escaping the
 // yargs handler would print the full usage dump plus a stack trace instead.
-async function executeSchedule(flags: ScheduleFlags): Promise<void> {
+async function executeTask(flags: TaskFlags): Promise<void> {
   try {
-    const plan = await planSchedule(flags);
+    const plan = await planTask(flags);
     printWarnings(plan.warnings);
     if (plan.action === 'list') {
-      console.log(formatScheduleList(plan.rows));
+      console.log(formatTaskList(plan.rows));
       return;
     }
     if (plan.dryRun) {
-      printScheduleDryRun(plan);
+      printTaskDryRun(plan);
       return;
     }
-    const result = await materializeSchedule(plan, { run: runCaptureAll });
+    const result = await materializeTask(plan, { run: runCaptureAll });
     printWarnings(result.warnings);
   } catch (err) {
     reportError(err);
@@ -190,19 +188,20 @@ async function executeSchedule(flags: ScheduleFlags): Promise<void> {
 }
 
 // The dry-run preview for a mutating action: exactly what it would run and
-// touch, per selected schedule, without doing any of it. `remove` needs this
+// touch, per selected task, without doing any of it. `remove` needs this
 // as much as `install` does — more, since its effects are unrecoverable.
-function printScheduleDryRun(plan: SchedulePlan): void {
+function printTaskDryRun(plan: TaskPlan): void {
   for (const target of plan.targets) {
-    if (plan.action === 'install') {
+    if (target.action === 'install') {
+      console.log(`cwd: ${target.cwd}`);
       for (const file of target.timerPlan.files) console.log(`write: ${file.path}`);
       for (const step of target.timerPlan.installSteps)
         console.log(`install: ${step.argv.map(quoteCommandPart).join(' ')}`);
       continue;
     }
-    for (const step of target.timerPlan.removeSteps)
-      console.log(`remove: ${step.argv.map(quoteCommandPart).join(' ')}`);
-    for (const file of target.timerPlan.files) console.log(`delete: ${file.path}`);
+    for (const step of target.removal.stopSteps) console.log(`remove: ${step.argv.map(quoteCommandPart).join(' ')}`);
+    for (const path of target.removal.paths) console.log(`delete: ${path}`);
+    for (const step of target.removal.reloadSteps) console.log(`remove: ${step.argv.map(quoteCommandPart).join(' ')}`);
   }
 }
 
@@ -211,6 +210,7 @@ function printDryRun(plan: RunPlan): void {
   if (plan.profile !== null) console.log(`write: ${plan.profile.path}`);
   if (plan.packages !== null) printPackagesPlan(plan.packages);
   console.log(`cwd: ${plan.cwd}`);
+  if (plan.profile !== null) console.log(`sandbox allow: ${plan.cwd}`);
   // The dry-run print is an audit surface, so it must disclose the spawn env
   // too (host mise and terminal overrides, see `agent/launch.ts`'s `composeEnv`)
   // — not just the argv.
@@ -235,7 +235,7 @@ function printWarnings(warnings: readonly string[]): void {
 /**
  * Read a bin's version output. stderr is ignored rather than captured, a missing bin resolves to
  * `null` instead of rejecting (`Bun.spawn` throws ENOENT rather than exiting non-zero — the same
- * reason `commands/schedule.ts` wraps its linger probe), and a non-zero exit reports no version.
+ * reason `commands/task.ts` wraps its linger probe), and a non-zero exit reports no version.
  * A bin that answers but prints nothing version-shaped is `null` too — see `normalizeVersionOutput`.
  */
 async function readBinVersion(binPath: string): Promise<string | null> {

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'bun:test';
 import { join } from 'node:path';
 
-import { agentId, stateDirFor, statePaths } from './state.js';
+import { agentId, stateDirFor, statePaths, stateRootFor } from './state.js';
 
 describe('agentId', () => {
   it('should be stable for the same absolute path', () => {
@@ -27,18 +27,18 @@ describe('agentId', () => {
 
 describe('stateDirFor', () => {
   it('should nest under <home>/.cradle/agents by default', () => {
-    const dir = stateDirFor('/x/reviewer', '/home/u');
+    const dir = stateDirFor('/x/reviewer', stateRootFor('/home/u'));
     expect(dir).toBe(join('/home/u', '.cradle', 'agents', agentId('/x/reviewer')));
   });
 
   it('should honor an explicit stateRoot override', () => {
-    expect(stateDirFor('/x/reviewer', '/home/u', '/tmp/state')).toBe(
+    expect(stateDirFor('/x/reviewer', stateRootFor('/home/u', '/work', '/tmp/state'))).toBe(
       join('/tmp/state', 'agents', agentId('/x/reviewer'))
     );
   });
 
   it('should fall back to <home>/.cradle when the state root override is empty', () => {
-    expect(stateDirFor('/x/reviewer', '/home/u', '')).toBe(
+    expect(stateDirFor('/x/reviewer', stateRootFor('/home/u', '/work', ''))).toBe(
       join('/home/u', '.cradle', 'agents', agentId('/x/reviewer'))
     );
   });

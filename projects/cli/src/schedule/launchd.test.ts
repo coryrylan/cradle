@@ -1,24 +1,25 @@
 import { describe, expect, it } from 'bun:test';
 
 import type { CronFields } from './cron.js';
-import { LaunchdIntervalOverflowError, composeLaunchdTimer } from './launchd.js';
+import { LaunchdIntervalOverflowError, composeLaunchdRemoval, composeLaunchdTimer } from './launchd.js';
 import type { TimerContext } from './timer.js';
 
 const EVERY: CronFields = { minute: null, hour: null, dayOfMonth: null, month: null, dayOfWeek: null };
 
 function timerContext(overrides: Partial<TimerContext> = {}): TimerContext {
   return {
-    schedule: {
+    task: {
       slug: 'nightly-report',
       name: 'Nightly Report',
       cron: '0 9 * * 1-5',
-      cwd: '/work/project',
       prompt: 'Summarize yesterday.'
     },
     agentId: 'reporter-a1b2c3d4',
     agentDir: '/agents/reporter',
+    cwd: '/work/project',
     cradleBin: '/home/u/.local/bin/cradle',
-    logPath: '/home/u/.cradle/agents/reporter-a1b2c3d4/schedule/nightly-report.log',
+    logPath: '/home/u/.cradle/agents/reporter-a1b2c3d4/tasks/nightly-report.log',
+    stateRoot: '/home/u/.cradle',
     home: '/home/u',
     uid: 501,
     ...overrides
@@ -78,7 +79,7 @@ describe('composeLaunchdTimer', () => {
 
   describe('XML escaping', () => {
     it('should escape & before < and >', () => {
-      const context = timerContext({ schedule: { ...timerContext().schedule, cwd: '/work/A&B<C>' } });
+      const context = timerContext({ cwd: '/work/A&B<C>' });
       const plan = composeLaunchdTimer(context, { ...EVERY, minute: [0] });
       expect(plan.files[0]?.content).toContain('<string>/work/A&amp;B&lt;C&gt;</string>');
       expect(plan.files[0]?.content).not.toContain('A&amp;amp;');
@@ -119,9 +120,8 @@ describe('composeLaunchdTimer', () => {
       expect(plan.files[0]?.content).toContain('<key>Label</key>');
       expect(plan.files[0]?.content).toContain('<string>com.cradle.reporter-a1b2c3d4.nightly-report</string>');
       expect(plan.files[0]?.content).toContain(
-        // The timer is the only caller of `cradle schedule run`; this argv is
-        // the contract that let the overlapping `cradle run --schedule` go.
-        '<array>\n    <string>/home/u/.local/bin/cradle</string>\n    <string>schedule</string>\n    ' +
+        // The timer uses the same `cradle task run` command as a manual run.
+        '<array>\n    <string>/home/u/.local/bin/cradle</string>\n    <string>task</string>\n    ' +
           '<string>run</string>\n    <string>/agents/reporter</string>\n    ' +
           '<string>nightly-report</string>\n  </array>'
       );
@@ -147,7 +147,9 @@ describe('composeLaunchdTimer', () => {
         { argv: ['launchctl', 'bootstrap', 'gui/501', `/home/u/Library/LaunchAgents/${label}.plist`] },
         { argv: ['launchctl', 'enable', target] }
       ]);
-      expect(plan.removeSteps).toEqual([{ argv: ['launchctl', 'bootout', target], ignoreFailure: true }]);
+      const removal = composeLaunchdRemoval({ ...timerContext(), slug: 'nightly-report' }, 501);
+      expect(removal.paths).toEqual(plan.files.map(file => file.path));
+      expect(removal.stopSteps).toEqual([{ argv: ['launchctl', 'bootout', target], ignoreFailure: true }]);
     });
   });
 });

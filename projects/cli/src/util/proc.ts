@@ -31,7 +31,7 @@ export function killOn(proc: Killable, signal: ForwardableSignal): () => void {
  * `env` entries override the inherited `process.env` (used for the
  * sandboxed-run `MISE_CACHE_DIR`, see `agent/launch.ts`'s `composeEnv`).
  * `cwd`, when given, is `RunPlan.cwd` — the effective working directory,
- * which can differ from `process.cwd()` for a named alias or a scheduled run
+ * which can differ from `process.cwd()` for a named alias
  * (see `commands/run.ts`'s `planRun`).
  */
 export async function runForeground(
@@ -65,7 +65,7 @@ export async function runForeground(
 }
 
 /**
- * Run a command capturing BOTH streams — `commands/schedule.ts`'s
+ * Run a command capturing BOTH streams — `commands/task.ts`'s
  * launchctl/systemctl/loginctl steps. The linger check
  * (`loginctl show-user --property=Linger`) reports its answer there. Never
  * throws on a non-zero exit; the caller decides which failures matter

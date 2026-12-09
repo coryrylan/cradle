@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { AGENT_BROWSER_NONO_FALLBACK_EXTENSION_FILE } from './extensions/agent-browser-nono-fallback.js';
 import { MCP_EXTENSION_FILE } from './extensions/mcp.js';
+import { SESSION_WORKSPACE_EXTENSION_FILE } from './extensions/session-workspace.js';
 import type { AgentFolder } from './folder.js';
 import type { TerminalIntegrations } from './terminal-integrations.js';
 
@@ -13,17 +14,18 @@ export interface LaunchSpec {
    * The resolved per-agent state root this launch was projected from
    * (`agent/state.ts`'s `stateDirFor`) — the parent of the three paths below.
    * argv composition reads those concrete paths, never this root, so the argv
-   * always names the directories `commands/run.ts` actually created.
+   * names the directories `commands/run.ts` prepares for the launch.
    */
   readonly stateDir: string;
   /**
-   * Where the generated providers extension is written (see
-   * `folder.providersJson`) and where `--session-dir` points. Both are derived
-   * once from `agent/state.ts`'s `statePaths` in `commands/run.ts` — the single
-   * derivation site — and used verbatim here.
+   * Where generated extensions are written, derived in `commands/run.ts`
+   * from `agent/state.ts`'s `statePaths`.
    */
   readonly extensionsDir: string;
+  /** Storage for the interactive or task-specific Pi sessions. */
   readonly sessionsDir: string;
+  /** Skip context discovery when the launch cwd lives inside the agent state directory. */
+  readonly noContextFiles?: boolean;
   /**
    * Where sandboxed runs point `MISE_CACHE_DIR` (see `composeEnv`), sourced
    * from the plan's `statePaths` derivation like `extensionsDir`/`sessionsDir`.
@@ -63,7 +65,7 @@ export interface LaunchSpec {
   /**
    * Discovered host terminal hook extensions and their sockets, plus any foreground-detection
    * env (`HERDR_AGENT`). Always present: `getTerminalIntegrations` yields empty arrays and an
-   * empty env when nothing is installed, on Windows, or for a scheduled run.
+   * empty env when nothing is installed, on Windows, or for a task run.
    */
   readonly terminalIntegrations: TerminalIntegrations;
 }
@@ -104,11 +106,13 @@ export function composePiArgv(spec: LaunchSpec): string[] {
     '--no-extensions',
     '--no-skills',
     '--no-prompt-templates',
+    ...(spec.noContextFiles ? ['--no-context-files'] : []),
     ...['mcp', 'codemode', 'tool-search'].flatMap(name => ['-e', `builtin:${name}`])
   ];
   if (folder.providersJson !== null) argv.push('-e', join(spec.extensionsDir, 'providers.ts'));
   if (folder.mcpServersJson !== null) argv.push('-e', join(spec.extensionsDir, MCP_EXTENSION_FILE));
   if (spec.sandbox) argv.push('-e', join(spec.extensionsDir, AGENT_BROWSER_NONO_FALLBACK_EXTENSION_FILE));
+  argv.push('-e', join(spec.extensionsDir, SESSION_WORKSPACE_EXTENSION_FILE));
   for (const extension of getExtensionFiles(spec)) argv.push('-e', extension);
   if (folder.skillsDir !== null) argv.push('--skill', folder.skillsDir);
   if (settings.defaultProvider !== undefined) argv.push('--provider', settings.defaultProvider);
@@ -164,7 +168,7 @@ export function composeEnv(spec: LaunchSpec): Record<string, string> {
  * Build the argv for `nono run … -- pi …` when sandboxed, or bare pi otherwise.
  *
  * All filesystem grants (cwd, agent dir, state dir, and the agent's own
- * `sandbox/nono.json` entries) AND the network posture live inside the
+ * `nono.json` entries) AND the network posture live inside the
  * generated per-agent profile at `spec.profilePath` — see `nono/profiles.ts`.
  * The wrapper is `nono run --silent --profile <file>` by default (silent mode
  * suppresses nono's startup banner); `--verbose` omits `--silent` to show the

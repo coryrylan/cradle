@@ -52,9 +52,9 @@ export interface ProfileSpec {
    * directory already sits inside the cwd grant.
    */
   readonly linkedGitDir?: string;
-  /** Extra grants from the agent folder's `sandbox/nono.json`. */
+  /** Extra grants from the agent folder's `nono.json`. */
   readonly grants: AgentSandboxGrants;
-  /** Raw Seatbelt s-expr rules from the agent's `sandbox/nono.json`, merged after the base's. */
+  /** Raw Seatbelt s-expr rules from the agent's `nono.json`, merged after the base's. */
   readonly rules: readonly string[];
   /** Precedence-resolved network posture, emitted as the profile's `network` block. Absent ⇒ nono default (open). */
   readonly network?: AgentNetwork;
@@ -78,7 +78,7 @@ type BaseFilesystem = {
  * `extends default`, pulls the `node_runtime` group, and grants mise/pi/say
  * paths) merged with this run's grants — the target cwd, the agent folder, the
  * state dir, the linked git dir when cwd is a worktree/submodule checkout, and
- * the agent's own path and direct-child Unix socket grants from `sandbox/nono.json`. Regenerated every run into the
+ * the agent's own path and direct-child Unix socket grants from `nono.json`. Regenerated every run into the
  * state dir, so there is no shared global profile: each agent's permissions
  * are fully described by its own directory.
  *

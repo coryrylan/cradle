@@ -116,7 +116,7 @@ describe('getTerminalIntegrations', () => {
     });
   });
 
-  it('should leave scheduled runs unchanged even when terminal hooks and sockets are available', async () => {
+  it('should leave task runs unchanged even when terminal hooks and sockets are available', async () => {
     await createHooks();
     const socket = await createSocket(join(root, 'm.sock'));
     expect(
@@ -133,10 +133,10 @@ describe('getTerminalIntegrations', () => {
 describe('planRun terminal integrations', () => {
   it('should materialize declared connect-only sockets without installed terminal integrations', async () => {
     const agentDir = join(root, 'agent');
-    await mkdir(join(agentDir, 'sandbox'), { recursive: true });
+    await mkdir(agentDir);
     await writeFile(join(agentDir, 'APPEND_SYSTEM.md'), '# Agent');
     await writeFile(
-      join(agentDir, 'sandbox', 'nono.json'),
+      join(agentDir, 'nono.json'),
       JSON.stringify({
         filesystem: { unix_socket: ['~/.config/herdr/herdr.sock', '$HOME/moshi.sock'] }
       })
@@ -156,9 +156,9 @@ describe('planRun terminal integrations', () => {
     const herdrSocket = await createSocket(join(root, 'h.sock'));
     const moshiSocket = await createSocket(join(root, 'm.sock'));
     const agentDir = join(root, 'agent');
-    await mkdir(join(agentDir, 'sandbox'), { recursive: true });
+    await mkdir(agentDir);
     await writeFile(join(agentDir, 'APPEND_SYSTEM.md'), '# Agent');
-    await writeFile(join(agentDir, 'sandbox', 'nono.json'), '{}');
+    await writeFile(join(agentDir, 'nono.json'), '{}');
     const plan = await planRun(
       { dir: agentDir, dryRun: true },
       {
