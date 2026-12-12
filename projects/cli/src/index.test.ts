@@ -443,6 +443,52 @@ describe('run command', () => {
   });
 
   it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
+    'reports installed timers and identifies a failed timer during bulk install',
+    async () => {
+      const bin = join(root, 'bin');
+      const tasks = join(agentDir, 'tasks');
+      await mkdir(bin);
+      await mkdir(tasks);
+      await writeFile(join(bin, 'cradle'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      await writeFile(join(bin, 'loginctl'), '#!/bin/sh\necho Linger=yes\n', { mode: 0o755 });
+      await writeFile(
+        join(bin, process.platform === 'darwin' ? 'launchctl' : 'systemctl'),
+        [
+          '#!/bin/sh',
+          'case "$*" in',
+          '  *reject-timer*)',
+          '    if [ "$1" = bootstrap ] || [ "$2" = enable ]; then',
+          '      echo "Timer registration rejected"',
+          '      exit 23',
+          '    fi ;;',
+          'esac',
+          ''
+        ].join('\n'),
+        { mode: 0o755 }
+      );
+      const installEnv = { ...env, HOME: join(root, 'home'), PATH: `${bin}:${process.env.PATH ?? ''}` };
+      const args = ['task', 'install', agentDir];
+      const scheduledTask = "---\ncron: '@daily'\n---\nScheduled prompt.\n";
+
+      const noTimers = await runCli(args, installEnv);
+      expect(noTimers.exitCode).toBe(0);
+      expect(noTimers.stdout.trim()).toBe('No task timers to install.');
+
+      await writeFile(join(tasks, 'brief.md'), scheduledTask);
+      const success = await runCli([...args, 'brief'], installEnv);
+      expect(success.exitCode).toBe(0);
+      expect(success.stdout.trim()).toBe('Installed timer for task "brief".');
+
+      await writeFile(join(tasks, 'reject-timer.md'), scheduledTask);
+      const partial = await runCli(args, installEnv);
+      expect(partial.exitCode).toBe(1);
+      expect(partial.stdout.trim()).toBe('Installed timer for task "brief".');
+      expect(partial.stderr).toContain('Failed to install task "reject-timer"');
+      expect(partial.stderr).toContain('exited with status 23 — Timer registration rejected');
+    }
+  );
+
+  it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
     'previews timer writes alongside manual and orphaned timer removals',
     async () => {
       const darwin = process.platform === 'darwin';
@@ -472,6 +518,7 @@ describe('run command', () => {
       }
       expect(result.stdout).toContain(`write: ${timerPath('timed')}\n`);
       expect(result.stdout).toContain(darwin ? 'remove: launchctl bootout' : 'remove: systemctl --user disable');
+      expect(result.stdout).not.toContain('Installed timer');
       expect(await exists(timerPath('timed'))).toBe(false);
     }
   );

@@ -180,8 +180,19 @@ async function executeTask(flags: TaskFlags): Promise<void> {
       printTaskDryRun(plan);
       return;
     }
-    const result = await materializeTask(plan, { run: runCaptureAll });
+    const result = await materializeTask(plan, {
+      run: runCaptureAll,
+      onTimerApplied: ({ action, slug }) => {
+        if (plan.action === 'install') {
+          const verb = action === 'install' ? 'Installed' : 'Removed';
+          console.log(`${verb} timer for task "${slug}".`);
+        }
+      }
+    });
     printWarnings(result.warnings);
+    if (plan.action === 'install' && flags.slug === undefined && plan.targets.length === 0) {
+      console.log('No task timers to install.');
+    }
   } catch (err) {
     reportError(err);
   }

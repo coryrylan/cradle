@@ -468,6 +468,8 @@ export interface TimerCommandResult {
 export interface MaterializeTaskDeps {
   /** Runs one launchctl/systemctl/loginctl argv, capturing both streams; `cli.ts` passes `runCaptureAll` from `util/proc.js`. */
   readonly run?: (argv: readonly string[]) => Promise<TimerCommandResult>;
+  /** Reports each timer change as soon as it completes, even if a later target fails. */
+  readonly onTimerApplied?: (target: TaskTarget) => void;
 }
 
 export interface MaterializeTaskResult {
@@ -489,8 +491,13 @@ export async function materializeTask(plan: TaskPlan, deps: MaterializeTaskDeps 
   const run = requireRunner(deps);
   const warnings = await runLingerCheck(plan.lingerCheckArgv, run);
   for (const target of plan.targets) {
-    if (target.action === 'install') await installTimer(target, run);
-    else await removeTimer(target, run);
+    try {
+      if (target.action === 'install') await installTimer(target, run);
+      else await removeTimer(target, run);
+    } catch (error) {
+      throw new Error(`Failed to ${target.action} task "${target.slug}": ${getErrorMessage(error)}`, { cause: error });
+    }
+    deps.onTimerApplied?.(target);
   }
   return { warnings };
 }
@@ -499,7 +506,7 @@ async function installTimer(target: InstallTarget, run: TaskRunner): Promise<voi
   // The timer work directory's parent also supplies the log directory.
   await mkdir(target.cwd, { recursive: true });
   await writeTimerFiles(target.timerPlan.files);
-  await runSteps(run, target.timerPlan.installSteps, `install task "${target.slug}"`);
+  await runSteps(run, target.timerPlan.installSteps);
 }
 
 /**
@@ -519,10 +526,9 @@ async function runLingerCheck(argv: readonly string[] | null, run: TaskRunner): 
 }
 
 async function removeTimer(target: RemoveTarget, run: TaskRunner): Promise<void> {
-  const label = `remove task "${target.slug}"`;
-  await runSteps(run, target.removal.stopSteps, label);
+  await runSteps(run, target.removal.stopSteps);
   await Promise.all(target.removal.paths.map(path => rm(path, { force: true })));
-  await runSteps(run, target.removal.reloadSteps, label);
+  await runSteps(run, target.removal.reloadSteps);
 }
 
 async function writeTimerFiles(files: readonly TimerFile[]): Promise<void> {
@@ -539,11 +545,13 @@ function requireRunner(deps: MaterializeTaskDeps): TaskRunner {
   return deps.run;
 }
 
-async function runSteps(run: TaskRunner, steps: readonly TimerStep[], what: string): Promise<void> {
+async function runSteps(run: TaskRunner, steps: readonly TimerStep[]): Promise<void> {
   for (const step of steps) {
     const result = await run(step.argv);
     if (result.exitCode !== 0 && step.ignoreFailure !== true) {
-      throw new Error(`Failed to ${what} (${step.argv.join(' ')}): ${result.stderr.trim()}`);
+      const command = step.argv.map(quoteCommandPart).join(' ');
+      const detail = result.stderr.trim() || result.stdout.trim();
+      throw new Error(`${command} exited with status ${String(result.exitCode)}${detail ? ` — ${detail}` : ''}`);
     }
   }
 }
