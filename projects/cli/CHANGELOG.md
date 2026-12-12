@@ -1,3 +1,9 @@
+## [1.10.0](https://github.com/coryrylan/cradle/compare/cradle-v1.9.0...cradle-v1.10.0) (2026-12-12)
+
+### Features
+
+* **cli:** enhance timer installation feedback and error reporting ([279ac8e](https://github.com/coryrylan/cradle/commit/279ac8ec73c09fc2e245fd2be2760d0510fcf2d3))
+
 ## [1.9.0](https://github.com/coryrylan/cradle/compare/cradle-v1.8.0...cradle-v1.9.0) (2026-12-09)
 
 ### Features
