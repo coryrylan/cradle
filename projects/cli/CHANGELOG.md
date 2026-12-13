@@ -1,3 +1,9 @@
+## [1.10.1](https://github.com/coryrylan/cradle/compare/cradle-v1.10.0...cradle-v1.10.1) (2026-12-13)
+
+### Bug Fixes
+
+* **cli:** refactor task management and session handling ([785f0f1](https://github.com/coryrylan/cradle/commit/785f0f1a0e9ab2fa9a99a8faa6b89dfd317fffa4))
+
 ## [1.10.0](https://github.com/coryrylan/cradle/compare/cradle-v1.9.0...cradle-v1.10.0) (2026-12-12)
 
 ### Features
