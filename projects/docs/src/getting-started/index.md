@@ -40,7 +40,7 @@ Run `cradle doctor` to confirm what's on your `PATH`:
 cradle doctor
 ```
 
-It reports each tool’s resolved path and version. Only `pi` is required. `nono` is required for sandboxed runs, enabled through `nono.json` or `--sandbox`/`--offline`/`--allow-host`; `mise` is recommended.
+It reports the tools it finds and their versions when available. On macOS and Linux it also checks the timer manager used by `cradle task install`. The check fails if it cannot find `pi`.
 
 ## Create your first agent
 
@@ -61,7 +61,7 @@ You are My Agent, a focused assistant for <task>.
 - Prefer <tool> over <alternative> when both apply.
 ```
 
-That's a complete agent. Everything else — model selection, skills, extensions, sandbox posture — is an optional file you add as the agent grows; see [Agent Folders](../agent-folders/) for the full format.
+That's a complete agent. Everything else — model selection, skills, extensions, sandbox posture — is an optional file you add as the agent grows; see [Agent Folders](agent-folders/) for the full format.
 
 ## Run it
 
@@ -77,4 +77,4 @@ To preview what would happen without spawning anything:
 cradle run ~/dev/agents/my-agent --dry-run
 ```
 
-See [Commands](../commands/) for the full flag reference.
+See [Commands](commands/) for the full flag reference.

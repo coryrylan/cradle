@@ -45,7 +45,7 @@ my-agent/
   tasks/             optional   headless prompts with optional cron timers
 ```
 
-`*` At least one of `SYSTEM.md` (replaces pi's default prompt) / `APPEND_SYSTEM.md` (appends to it) is required; a folder may ship both. Every supported file uses a pi-native or cross-tool-standard name, mirroring pi's own `~/.pi/agent/` layout — anything written for a personal pi config drops in unchanged. See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full folder-format spec and [`examples/`](./examples) for runnable agents:
+`*` Include at least one of `SYSTEM.md` and `APPEND_SYSTEM.md`. See [ARCHITECTURE.md](./ARCHITECTURE.md) for the supported fields and [`examples/`](./examples) for runnable agents.
 
 - [`examples/hello`](./examples/hello) — minimal agent, locked offline to a local Ollama model.
 - [`examples/browser`](./examples/browser) — [agent-browser](https://agent-browser.dev/) + Chrome for Testing running sandboxed under nono.

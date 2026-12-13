@@ -12,9 +12,9 @@ interface CliResult {
   exitCode: number;
 }
 
-async function runCli(args: string[], env: Record<string, string> = {}): Promise<CliResult> {
-  const proc = Bun.spawn(['bun', 'src/index.ts', ...args], {
-    cwd: PKG_ROOT,
+async function runCli(args: string[], env: Record<string, string> = {}, cwd = PKG_ROOT): Promise<CliResult> {
+  const proc = Bun.spawn(['bun', join(PKG_ROOT, 'src/index.ts'), ...args], {
+    cwd,
     stdout: 'pipe',
     stderr: 'pipe',
     env: { ...process.env, HERDR_ENV: '', MOSHI_SOCKET_PATH: join(tmpdir(), 'cradle-no-daemon.sock'), ...env }
@@ -351,7 +351,11 @@ describe('run command', () => {
     const runEnv = await stubNono();
     const launches = [
       { args: ['run', agentDir, '--offline'], cwd: PKG_ROOT, network: { block: true } },
-      { args: ['task', 'run', agentDir, 'daily'], cwd: PKG_ROOT, network }
+      {
+        args: ['task', 'run', agentDir, 'daily'],
+        cwd: expect.stringMatching(/[/\\]sessions[/\\][\da-f-]{36}[/\\]tmp$/),
+        network
+      }
     ];
     for (const launch of launches) {
       const { stdout, stderr, exitCode } = await runCli(launch.args, runEnv);
@@ -369,22 +373,25 @@ describe('run command', () => {
     }
   });
 
-  it('shares per-session scratch setup across regular and task launches', async () => {
+  it('starts tasks in fresh session scratch directories and shares session storage with regular launches', async () => {
     await mkdir(join(agentDir, 'tasks'));
     await writeFile(join(agentDir, 'tasks', 'brief.md'), "---\ncron: '@daily'\n---\nWrite a brief.\n");
     await writeFile(join(agentDir, 'tasks', 'inspect.md'), '---\nname: Inspect\n---\nInspect the project.\n');
     await rm(join(agentDir, 'nono.json'));
     const stateDir = stateDirFor(agentDir, stateRootFor(root, PKG_ROOT, env['CRADLE_STATE_DIR']));
+    const sessionsDir = join(stateDir, 'sessions');
     const args = ['task', 'run', agentDir, 'brief'];
     const timerPreview = await runCli(['task', 'install', agentDir, 'brief', '--dry-run'], env);
     expect(timerPreview.exitCode).toBe(0);
-    expect(timerPreview.stdout).toContain(`cwd: ${join(stateDir, 'tasks', 'brief', 'work')}\n`);
+    expect(timerPreview.stdout).toContain(`cwd: ${join(sessionsDir, '<session-id>', 'tmp')}\n`);
 
     const preview = await runCli([...args, '--dry-run'], env);
     expect(preview.exitCode).toBe(0);
-    expect(preview.stdout).toContain(`cwd: ${PKG_ROOT}\n`);
+    const previewSessionId = preview.stdout.match(/--session-id ([\da-f-]{36})/)?.[1];
+    expect(previewSessionId).toBeDefined();
+    expect(preview.stdout).toContain(`cwd: ${join(sessionsDir, previewSessionId ?? '', 'tmp')}\n`);
     expect(preview.stdout).not.toContain('--no-session');
-    expect(preview.stdout).toContain(`--session-dir ${join(stateDir, 'tasks', 'brief', 'sessions')}`);
+    expect(preview.stdout).toContain(`--session-dir ${sessionsDir}`);
     expect(await exists(stateDir)).toBe(false);
 
     const manualArgs = ['task', 'run', agentDir, 'inspect'];
@@ -403,7 +410,8 @@ describe('run command', () => {
         "const extension = process.argv.find((arg, i) => process.argv[i - 1] === '-e' && arg.endsWith('/session-workspace.ts'));",
         'const { default: setup } = await import(extension);',
         'const hooks = {};',
-        'const id = process.env.TEST_PI_SESSION_ID;',
+        "const sessionIdFlag = process.argv.indexOf('--session-id');",
+        'const id = sessionIdFlag === -1 ? process.env.TEST_PI_SESSION_ID : process.argv[sessionIdFlag + 1];',
         "const sessionsDir = process.argv[process.argv.indexOf('--session-dir') + 1];",
         'setup({ on: (name, fn) => { hooks[name] = fn; } });',
         'hooks.session_start({}, { sessionManager: { getSessionId: () => id, getSessionDir: () => sessionsDir } });',
@@ -411,35 +419,53 @@ describe('run command', () => {
         'hooks.before_agent_start({ systemPromptOptions });',
         'const tmp = process.env.CRADLE_SESSION_TMP;',
         "writeFileSync(join(tmp, 'probe.txt'), id);",
+        "if (sessionIdFlag !== -1) writeFileSync('relative.txt', id);",
         "const ephemeral = process.argv.includes('--no-session');",
         "if (!ephemeral) writeFileSync(join(sessionsDir, id + '.jsonl'), 'transcript');",
-        'console.log(JSON.stringify({ cwd: process.cwd(), tmp, ephemeral, ...systemPromptOptions }));',
+        'console.log(JSON.stringify({ id, cwd: process.cwd(), tmp, ephemeral, ...systemPromptOptions }));',
         ''
       ].join('\n'),
       { mode: 0o755 }
     );
 
-    const path = `${bin}:${process.env.PATH ?? ''}`;
-    for (const [id, argv, dir] of [
-      ['regular-session', ['run', agentDir], 'sessions'],
-      ['task-first', args, 'tasks/brief/sessions'],
-      ['task-second', args, 'tasks/brief/sessions'],
-      ['manual-task', manualArgs, 'tasks/inspect/sessions']
+    const runEnv = { ...env, PATH: `${bin}:${process.env.PATH ?? ''}`, TEST_PI_SESSION_ID: 'regular-session' };
+    const regular = await runCli(['run', agentDir], runEnv);
+    expect(regular.exitCode).toBe(0);
+    const regularTmp = join(sessionsDir, 'regular-session', 'tmp');
+    expect(JSON.parse(regular.stdout)).toMatchObject({
+      cwd: await realpath(PKG_ROOT),
+      tmp: regularTmp,
+      ephemeral: false
+    });
+    expect(await exists(join(sessionsDir, 'regular-session.jsonl'))).toBe(true);
+
+    const timerCwd = join(stateDir, 'tasks');
+    await mkdir(timerCwd);
+    const taskIds = new Set<string>();
+    for (const [argv, cwd] of [
+      [args, PKG_ROOT],
+      [args, timerCwd],
+      [manualArgs, PKG_ROOT]
     ] as const) {
-      const result = await runCli([...argv], { ...env, PATH: path, TEST_PI_SESSION_ID: id });
-      expect(result.stderr).not.toContain('Error');
+      const result = await runCli(argv, runEnv, cwd);
       expect(result.exitCode).toBe(0);
-      const tmp = join(stateDir, dir, id, 'tmp');
-      expect(JSON.parse(result.stdout)).toMatchObject({
-        cwd: await realpath(PKG_ROOT),
+      const output = JSON.parse(result.stdout) as { id: string };
+      expect(output.id).toMatch(/^[\da-f-]{36}$/);
+      taskIds.add(output.id);
+      const tmp = join(sessionsDir, output.id, 'tmp');
+      expect(output).toMatchObject({
+        cwd: await realpath(tmp),
         tmp,
         ephemeral: false,
         sections: { cradle_session_workspace: expect.stringContaining(tmp) }
       });
-      expect(await readFile(join(tmp, 'probe.txt'), 'utf8')).toBe(id);
-      expect(await exists(join(stateDir, dir, `${id}.jsonl`))).toBe(true);
+      expect(await readFile(join(tmp, 'relative.txt'), 'utf8')).toBe(output.id);
+      expect(await exists(join(sessionsDir, `${output.id}.jsonl`))).toBe(true);
     }
-    expect(await exists(join(stateDir, 'sessions', 'task-first.jsonl'))).toBe(false);
+    expect(taskIds.size).toBe(3);
+    expect(await exists(join(stateDir, 'tasks', 'brief', 'work'))).toBe(false);
+    expect(await exists(join(stateDir, 'tasks', 'brief', 'sessions'))).toBe(false);
+    expect(await exists(join(stateDir, 'tasks', 'inspect', 'sessions'))).toBe(false);
   });
 
   it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(

@@ -2,12 +2,7 @@
 
 ## Supported Versions
 
-Only the latest release of CLI Starter receives security updates. Older versions are not maintained.
-
-| Version | Supported |
-| ------- | --------- |
-| Latest  | Yes       |
-| Older   | No        |
+Security updates ship in the latest Cradle release.
 
 ## Reporting a Vulnerability
 
@@ -19,7 +14,7 @@ Please include as much of the following information as possible:
 
 - A description of the issue and its potential impact
 - Steps to reproduce, including any proof-of-concept code
-- The CLI Starter version (`cradle --version`) and platform (OS, architecture)
+- The Cradle version (`cradle --version`) and platform (OS, architecture)
 - Any relevant logs or output
 
 ### What to expect

@@ -18,19 +18,19 @@ cron: '0 9 * * 1-5'
 ---
 ```
 
-Everything below the closing `---` is the prompt, verbatim.
+The Markdown below the closing `---` becomes the prompt. Cradle trims surrounding whitespace.
 
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `cron` | no | non-empty five-field expression or a macro such as `@daily`. Omit it for a manual task. |
-| `name` | no | display label for `cradle task list` and the session name; defaults to the filename |
+| `name` | no | display label for `cradle task list` and the session name. Defaults to the filename without `.md`. |
 | `description` | no | optional; shown in `cradle task list` as its own `description:` line, omitted when absent |
 
 A manual task can omit the frontmatter block entirely. Cradle uses the whole Markdown file as the prompt when its first line is plain Markdown.
 
-The filename is the task's identity — `daily-report.md` is the task `daily-report` — so it must be a bare name: letters, digits, `.`, `-`, `_`. It becomes a launchd label and a systemd unit name, which is why the shape is enforced.
+Use the filename without `.md` to run the task. The name starts with a letter or digit and may also contain dots, hyphens, and underscores.
 
-Cradle warns and skips a task with unclosed or malformed frontmatter, unknown frontmatter keys, or an empty or non-string `cron`. It continues loading the other tasks.
+Cradle skips a task with a blank prompt, unclosed or malformed frontmatter, unknown frontmatter keys, or an empty or non-string `cron`. It warns and continues loading other tasks.
 
 ## Commands
 
@@ -45,7 +45,7 @@ cradle task remove ./my-agent              # unload + delete
 cradle task remove ./my-agent daily-report # unload + delete one task
 ```
 
-Every subcommand takes the same agent reference `cradle run` does, so a [global alias](../aliases/) works in place of a path:
+Every subcommand takes the same agent reference `cradle run` does, so a [global alias](aliases/) works in place of a path:
 
 ```sh
 cradle task list assistant
@@ -56,12 +56,12 @@ The alias is resolved to an absolute path *before* the timer is written, and tha
 
 ### Timer status
 
-`cradle task list` shows the timer status for each task. Scheduled tasks also show the cron expression, next fire time, and timer launch directory. Manual tasks omit the `cron:` and `cwd:` lines.
+`cradle task list` shows the timer status for each task. Scheduled tasks also show the cron expression, next fire time, and task working directory pattern. Manual tasks omit the `cron:` and `cwd:` lines.
 
 | `timer:` | Meaning |
 | --- | --- |
 | `installed` | the installed timer matches the current configuration |
-| `stale` | the installed timer still uses an older configuration |
+| `stale` | the installed timer differs from the current task configuration |
 | `not installed` | the task has a cron expression and its timer is absent |
 | `none (manual)` | the task has neither a cron expression nor a timer |
 | `orphaned` | a timer remains after its task file was deleted |
@@ -71,15 +71,15 @@ When you edit `cron`, the old timer keeps firing until you run `cradle task inst
 
 `cradle task install` writes timers for scheduled tasks and removes leftover timers for manual tasks. An install with no task name also removes orphaned timers. `--dry-run` previews writes and removals. Naming a manual task with no leftover timer succeeds with a warning. For an orphan, `list` shows the `cradle task remove` command. `cradle task remove` with no name removes all of the agent's timers, including orphans.
 
-`cradle task run` uses the task's body as the prompt. A run started from a terminal keeps its launch cwd. Timer install creates `~/.cradle/agents/<agent_id>/tasks/<name>/work/`, where that task's timer launches. `list` and `install --dry-run` show the timer cwd. Whenever the launch cwd is inside the agent's state directory, Cradle passes `--no-context-files` to Pi. Other working directories use Pi's normal context discovery.
+`cradle task run` uses the task's body as the prompt. Manual and scheduled runs both start Pi in a fresh `~/.cradle/agents/<agent_id>/sessions/<session_id>/tmp/` directory with `--no-context-files`. Relative paths resolve there. `list` and `install --dry-run` show the working directory pattern for scheduled tasks. `task run --dry-run` previews the working directory without creating it.
 
 ## What a task run can do
 
-Task runs use the same sandbox grants as regular runs. The sandbox grants read and write access to the launch cwd and the agent's state directory, including the session scratch directory. For a report that needs to land outside those directories, name its destination in the prompt and grant write access to that path in `nono.json`.
+Sandboxed tasks can read and write the agent's state directory, including session scratch. To write a report elsewhere, give the task an absolute destination and grant write access in `nono.json`.
 
 Skills need no wiring. The agent's own `skills/` directory is already loaded, so a task body names a skill exactly as you would in an interactive turn.
 
-Each task run starts a fresh Pi conversation and saves its transcript under `~/.cradle/agents/<agent_id>/tasks/<name>/sessions/`. Scratch lives in that directory under `<session_id>/tmp/` and is available to shell commands as `$CRADLE_SESSION_TMP`. At launch, Cradle removes entries from the task's sessions directory whose last modification was more than 14 days ago. Interactive sessions and scratch stay under the agent's top-level `sessions/`. Timers append output to `~/.cradle/agents/<agent_id>/tasks/<name>.log`.
+Pi saves each task transcript alongside interactive sessions under `~/.cradle/agents/<agent_id>/sessions/`. Shell commands can refer to the task's scratch directory as `$CRADLE_SESSION_TMP`. Timers append output to `~/.cradle/agents/<agent_id>/tasks/<name>.log`.
 
 Task runs pass `--print` and `--no-approve` for unattended execution. Add `--` after the task name to forward Pi flags before the prompt. Cradle reserves session selection and storage flags for task runs.
 

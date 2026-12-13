@@ -38,16 +38,19 @@ export function stateDirFor(absDir: string, stateRoot: string): string {
   return join(stateRoot, 'agents', agentId(absDir));
 }
 
-export function taskStatePaths(stateDir: string, slug: string): { cwd: string; sessionsDir: string; logPath: string } {
+export function taskStatePaths(stateDir: string, slug: string): { cwd: string; logPath: string } {
   const tasksDir = join(stateDir, 'tasks');
-  const taskDir = join(tasksDir, slug);
-  return { cwd: join(taskDir, 'work'), sessionsDir: join(taskDir, 'sessions'), logPath: join(tasksDir, `${slug}.log`) };
+  return { cwd: tasksDir, logPath: join(tasksDir, `${slug}.log`) };
 }
 
-export function statePaths(stateDir: string, task?: string): StatePaths {
+export function sessionTmpDir(sessionsDir: string, sessionId: string): string {
+  return join(sessionsDir, sessionId, 'tmp');
+}
+
+export function statePaths(stateDir: string): StatePaths {
   return {
     extensionsDir: join(stateDir, 'extensions'),
-    sessionsDir: task === undefined ? join(stateDir, 'sessions') : taskStatePaths(stateDir, task).sessionsDir,
+    sessionsDir: join(stateDir, 'sessions'),
     miseCacheDir: join(stateDir, 'mise-cache')
   };
 }

@@ -740,32 +740,31 @@ describe('planRun for task runs', () => {
     );
   });
 
-  it('grants the launch cwd even when the alias declares another directory', async () => {
+  it('grants session scratch when the alias declares a cwd', async () => {
     const home = join(root, 'alias-home');
     const aliasCwd = join(root, 'alias-project');
     await writeAliasSettings(home, 'assistant', agentDir, aliasCwd);
     const stateDir = stateDirFor(agentDir, stateRootFor(home));
     const plan = await planRun({ dir: 'assistant', task: 'nightly', dryRun: true }, { ...deps, home });
-    expect(plan.cwd).toBe(deps.cwd);
+    expect(plan.cwd).toStartWith(join(stateDir, 'sessions'));
     expect(plan.warnings).toEqual([]);
     expect(await exists(stateDir)).toBe(false);
     expect(JSON.parse(plan.profile?.content ?? '{}')).toHaveProperty('filesystem.allow', [
       '$HOME/.pi/agent',
-      deps.cwd,
+      plan.cwd,
       stateDir
     ]);
   });
 
-  it('keeps the launch cwd and appends the headless invocation after user passthrough', async () => {
+  it('appends the headless invocation after user passthrough', async () => {
     const plan = await planRun(
       { dir: agentDir, task: 'nightly', noSandbox: true, passthrough: ['--foo'] },
       unsandboxedDeps
     );
-    expect(plan.cwd).toBe(deps.cwd);
     const argv = composeArgv(plan.launch);
     expect(argv).not.toContain('--no-session');
-    expect(argv[argv.indexOf('--session-dir') + 1]).toBe(join(plan.launch.stateDir, 'tasks', 'nightly', 'sessions'));
-    expect(argv).not.toContain('--no-context-files');
+    expect(argv[argv.indexOf('--session-dir') + 1]).toBe(join(plan.launch.stateDir, 'sessions'));
+    expect(argv).toContain('--no-context-files');
     const tailIndex = argv.indexOf('--foo');
     expect(argv.slice(tailIndex)).toEqual([
       '--foo',
@@ -802,6 +801,23 @@ describe('planRun for task runs', () => {
     expect(plan.warnings).toEqual([]);
   });
 
+  it('plans a sandboxed task run in a new session scratch directory', async () => {
+    const flags = { dir: agentDir, task: 'nightly', dryRun: true };
+    const plan = await planRun(flags, deps);
+    const argv = composeArgv(plan.launch);
+    const sessionId = argv[argv.indexOf('--session-id') + 1];
+    expect(argv).toContain('--session-id');
+    expect(sessionId).toMatch(/^[\da-f-]{36}$/);
+    expect(plan.cwd).toBe(join(plan.launch.sessionsDir, sessionId ?? '', 'tmp'));
+    expect(plan.cwd).not.toBe((await planRun(flags, deps)).cwd);
+    expect(await exists(plan.launch.stateDir)).toBe(false);
+    expect(argv).toContain('--no-context-files');
+    expect(JSON.parse(plan.profile?.content ?? '{}')).toHaveProperty(
+      'filesystem.allow',
+      expect.arrayContaining([plan.cwd])
+    );
+  });
+
   it('resolves relative state roots against the injected launch cwd for both launch modes', async () => {
     process.env.CRADLE_STATE_DIR = 'relative-state';
     const runtime = { ...unsandboxedDeps, cwd: root };
@@ -809,7 +825,7 @@ describe('planRun for task runs', () => {
     const task = await planRun({ dir: agentDir, task: 'nightly', noSandbox: true }, runtime);
     const state = stateDirFor(agentDir, join(root, 'relative-state'));
     expect(regular.launch.sessionsDir).toBe(join(state, 'sessions'));
-    expect(task.launch.sessionsDir).toBe(join(state, 'tasks', 'nightly', 'sessions'));
+    expect(task.launch.sessionsDir).toBe(regular.launch.sessionsDir);
     const workspace = (plan: typeof regular) => plan.files.find(file => file.rel === SESSION_WORKSPACE_EXTENSION_FILE);
     expect(workspace(task)).toEqual(workspace(regular));
     expect(workspace(task)?.content).toContain('getSessionDir()');
@@ -817,58 +833,46 @@ describe('planRun for task runs', () => {
 
   it('skips context files from inside state, including through a symlink, and loads them from a sibling cwd', async () => {
     const stateDir = stateDirFor(agentDir, stateRootFor(deps.home));
-    const work = join(stateDir, 'tasks', 'nightly', 'work');
+    const work = join(stateDir, 'manual');
     const alternate = join(root, 'work-link');
     await mkdir(work, { recursive: true });
     await symlink(work, alternate, 'dir');
     const flags = { dir: agentDir, noSandbox: true };
-    const fromWork = await planRun({ ...flags, task: 'nightly' }, { ...unsandboxedDeps, cwd: work });
+    const fromWork = await planRun(flags, { ...unsandboxedDeps, cwd: work });
     const fromSymlink = await planRun(flags, { ...unsandboxedDeps, cwd: alternate });
-    const fromSibling = await planRun(
-      { ...flags, task: 'nightly' },
-      { ...unsandboxedDeps, cwd: `${stateDir}-project` }
-    );
+    const fromSibling = await planRun(flags, { ...unsandboxedDeps, cwd: `${stateDir}-project` });
     expect(composeArgv(fromWork.launch)).toContain('--no-context-files');
     expect(composeArgv(fromSymlink.launch)).toContain('--no-context-files');
     expect(composeArgv(fromSibling.launch)).not.toContain('--no-context-files');
   });
 
-  it('prunes only old entries in the active task sessions directory', async () => {
+  it('preserves old transcripts and scratch when materializing a task run', async () => {
     const plan = await planRun({ dir: agentDir, task: 'nightly', noSandbox: true }, unsandboxedDeps);
-    const { stateDir, sessionsDir } = plan.launch;
-    const old = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
-    const oldTranscript = join(sessionsDir, 'old.jsonl');
-    const oldScratch = join(sessionsDir, 'old-session');
-    const freshTranscript = join(sessionsDir, 'fresh.jsonl');
+    const { stateDir } = plan.launch;
+    const sessionsDir = join(stateDir, 'sessions');
+    const legacySessionsDir = join(stateDir, 'tasks', 'nightly', 'sessions');
+    const old = new Date('2020-01-01T00:00:00Z');
     const preserved = [
-      join(stateDir, 'sessions', 'interactive.jsonl'),
-      join(stateDir, 'tasks', 'another', 'sessions', 'other.jsonl'),
-      join(stateDir, 'tasks', 'nightly', 'work', 'output.txt'),
-      join(stateDir, 'tasks', 'nightly.log')
+      join(sessionsDir, 'old.jsonl'),
+      join(sessionsDir, 'old-session', 'tmp', 'scratch.txt'),
+      join(legacySessionsDir, 'old.jsonl')
     ];
-    for (const path of [...preserved, oldTranscript, join(oldScratch, 'tmp', 'scratch.txt'), freshTranscript]) {
+    for (const path of preserved) {
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, 'data');
-      if (path !== freshTranscript) await utimes(path, old, old);
+      await utimes(path, old, old);
     }
-    await utimes(oldScratch, old, old);
+    await utimes(join(sessionsDir, 'old-session'), old, old);
     await materializeRun(plan);
-    expect(await readdir(sessionsDir)).toEqual(['fresh.jsonl']);
     for (const path of preserved) expect(await readFile(path, 'utf8')).toBe('data');
   });
 
-  it('refuses to prune when task storage points at interactive sessions', async () => {
-    const plan = await planRun({ dir: agentDir, task: 'nightly', noSandbox: true }, unsandboxedDeps);
-    const interactive = join(plan.launch.stateDir, 'sessions');
-    await mkdir(interactive, { recursive: true });
-    await mkdir(dirname(plan.launch.sessionsDir), { recursive: true });
-    await symlink(interactive, plan.launch.sessionsDir, 'dir');
-    await expect(materializeRun(plan)).rejects.toThrow('Cannot prune task sessions through a symlink');
-  });
-
-  it.each(['--continue', '--session-dir', '--no-session'])('rejects a conflicting Pi task flag %s', async flag => {
-    await expect(
-      planRun({ dir: agentDir, task: 'nightly', noSandbox: true, passthrough: [flag] }, unsandboxedDeps)
-    ).rejects.toThrow('Task runs manage their own sessions');
-  });
+  it.each(['--continue', '--session-dir', '--session-id', '--no-session'])(
+    'rejects a conflicting Pi task flag %s',
+    async flag => {
+      await expect(
+        planRun({ dir: agentDir, task: 'nightly', noSandbox: true, passthrough: [flag] }, unsandboxedDeps)
+      ).rejects.toThrow('Task runs manage their own sessions');
+    }
+  );
 });

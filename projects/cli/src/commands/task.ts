@@ -14,7 +14,7 @@ import { dirname } from 'node:path';
 import { resolveAgentRef } from '../agent/aliases.js';
 import { loadAgentFolder, type AgentFolder } from '../agent/folder.js';
 import { loadTasks, missingTasksDirError, unknownTaskMessage, type LoadedTasks, type Task } from '../agent/tasks.js';
-import { agentId, stateDirFor, stateRootFor, taskStatePaths } from '../agent/state.js';
+import { agentId, sessionTmpDir, stateDirFor, statePaths, stateRootFor, taskStatePaths } from '../agent/state.js';
 import { nextFire, parseCron, type CronFields } from '../schedule/cron.js';
 import { discoverTimers, type TimerPlatform } from '../schedule/installed.js';
 import { composeLaunchdRemoval, composeLaunchdTimer } from '../schedule/launchd.js';
@@ -79,6 +79,7 @@ interface InstallTarget {
   readonly action: 'install';
   readonly slug: string;
   readonly cwd: string;
+  readonly timerCwd: string;
   readonly timerPlan: TimerPlan;
 }
 
@@ -249,10 +250,12 @@ function resolveCradleBin(
 
 async function planTaskList(ctx: TaskActionContext): Promise<TaskPlan> {
   const now = ctx.deps.now ?? ((): Date => new Date());
+  const cwd = scheduledCwdPattern(ctx.base.stateDir);
   const rows = await Promise.all(
     ctx.base.tasks.map(task =>
       buildTaskRow(task, {
         timer: ctx.contextFor(task),
+        cwd,
         platform: ctx.platform,
         now,
         cradleBinResolved: ctx.cradleBinResolved,
@@ -320,12 +323,22 @@ function buildTaskTarget(context: TimerContext, ctx: TaskActionContext): TaskTar
   if (ctx.flags.action === 'install' && task.cron !== undefined) {
     assertTimerOwnership(task.slug, ctx);
     const timerPlan = composeTimerPlan(context, ctx.platform, parseCron(task.cron));
-    return { action: 'install', slug: task.slug, cwd, timerPlan };
+    return {
+      action: 'install',
+      slug: task.slug,
+      cwd: scheduledCwdPattern(ctx.base.stateDir),
+      timerCwd: cwd,
+      timerPlan
+    };
   }
   if (ctx.flags.action === 'remove' || ctx.base.installed.get(task.slug) === true) {
     return removalTarget(task.slug, ctx);
   }
   return null;
+}
+
+function scheduledCwdPattern(stateDir: string): string {
+  return sessionTmpDir(statePaths(stateDir).sessionsDir, '<session-id>');
 }
 
 function composeTimerPlan(context: TimerContext, platform: TimerPlatform | null, fields: CronFields): TimerPlan {
@@ -356,6 +369,7 @@ function orphanRow(slug: string, dir: string): TaskRow {
 
 interface TaskRowContext {
   readonly timer: TimerContext;
+  readonly cwd: string;
   readonly platform: TimerPlatform | null;
   readonly now: () => Date;
   /** False when `cradle` could not be resolved — `timerFileState` then skips content comparison. */
@@ -373,7 +387,7 @@ async function buildTaskRow(task: Task, context: TaskRowContext): Promise<TaskRo
   if (task.cron === undefined) {
     return { ...base, nextFire: null, status: context.hasTimer ? 'stale' : 'manual' };
   }
-  const scheduled = { ...base, cron: task.cron, cwd: context.timer.cwd };
+  const scheduled = { ...base, cron: task.cron, cwd: context.cwd };
   if (context.platform === null) return { ...scheduled, nextFire: null, status: 'unsupported' };
   // Composing the timer is inside the guard, not just parsing: both emitters
   // reject expressions their backend cannot encode (launchd's dict cap,
@@ -503,8 +517,8 @@ export async function materializeTask(plan: TaskPlan, deps: MaterializeTaskDeps 
 }
 
 async function installTimer(target: InstallTarget, run: TaskRunner): Promise<void> {
-  // The timer work directory's parent also supplies the log directory.
-  await mkdir(target.cwd, { recursive: true });
+  // The timer starts Cradle in the directory that holds the task logs.
+  await mkdir(target.timerCwd, { recursive: true });
   await writeTimerFiles(target.timerPlan.files);
   await runSteps(run, target.timerPlan.installSteps);
 }

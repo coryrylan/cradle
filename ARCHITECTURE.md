@@ -22,7 +22,7 @@ my-agent/
 
 `*` At least one of `SYSTEM.md` / `APPEND_SYSTEM.md` is required; a folder may ship both.
 
-Every supported file uses a pi-native or cross-tool-standard name. The folder mirrors the layout of pi's own agent dir — `~/.pi/agent/` holds the same `SYSTEM.md`, `APPEND_SYSTEM.md`, `settings.json`, `models.json`, `mcp.json`, `skills/`, and `extensions/` — so anything written for a personal pi config drops in unchanged. The mirror is layout-deep, not key-deep: `settings.json` keys cradle can't deliver over argv (`theme`, `quietStartup`, …) have no effect in an agent folder and warn at start — see [`settings.json`](#settingsjson).
+The sections below define the options Cradle uses from each file. Cradle reports unsupported keys in the agent folder's [`settings.json`](#settingsjson).
 
 ```sh
 cradle run ./my-agent                        # launch pi as this agent; sandboxed when nono.json exists
@@ -31,7 +31,7 @@ cradle run ./my-agent --sandbox              # force sandboxing on (nono by defa
 cradle run ./my-agent -- -p "prompt"         # everything after -- is forwarded to pi
 ```
 
-The agent runs in _your_ working directory (the target project); the agent folder is a parameter. Per-agent runtime state lives outside the folder in `~/.cradle/agents/<name>-<hash>/` so the source folder stays clean and committable. Pi stores interactive transcripts directly under `sessions/`. Cradle's session-start extension reads Pi's active session directory and ID, creates `<session_id>/tmp/`, and exposes it as `$CRADLE_SESSION_TMP`. A resumed session reuses its scratch directory.
+`cradle run` starts Pi in your working directory by default. Both interactive and task transcripts live under `~/.cradle/agents/<name>-<hash>/sessions/`. Cradle's session-start extension reads Pi's active session directory and ID, creates `<session_id>/tmp/`, and exposes it as `$CRADLE_SESSION_TMP`. A resumed session reuses its scratch directory. [Task runs](#tasks) start Pi in that scratch directory.
 
 ## Global agent aliases
 
@@ -50,7 +50,7 @@ The agent runs in _your_ working directory (the target project); the agent folde
 | `my-agent`                                 | alias table first; falls back to the relative path `./my-agent` only when no alias is defined |
 | `./my-agent`, `../x`, `/abs/x`, `~/x`, `.` | always a path — never an alias lookup                                                         |
 
-The alias path resolves to an absolute path before `loadAgentFolder` sees it. Optional `cwd` (absolute, `~/`, or `$HOME/`) overrides the terminal working directory for named interactive runs, including the sandbox project grant; it must point to an existing directory, or the run fails before setup. Task runs started from a terminal keep its cwd. Installed timers launch from the task's `work/` directory under agent state. Interactive runs without an alias `cwd` use the terminal cwd. `cradle run my-agent` and `cradle run ~/dev/agents/my-agent/` share the same state dir and `agentId`, but only the named alias uses its configured cwd. When an alias shadows a same-named directory in your cwd, cradle warns and points at `./my-agent` as the escape hatch; when a bare name matches no alias and no cwd-relative directory either, the error names both misses.
+The alias path resolves to an absolute path before `loadAgentFolder` sees it. Optional `cwd` (absolute, `~/`, or `$HOME/`) overrides the terminal working directory for named interactive runs, including the sandbox project grant; it must point to an existing directory, or the run fails before setup. Task runs start Pi in their session scratch directory. Interactive runs without an alias `cwd` use the terminal cwd. `cradle run my-agent` and `cradle run ~/dev/agents/my-agent/` share the same state dir and `agentId`, but only the named alias uses its configured cwd. When an alias shadows a same-named directory in your cwd, cradle warns and points at `./my-agent` as the escape hatch; when a bare name matches no alias and no cwd-relative directory either, the error names both misses.
 
 **Config is not state.** `~/.cradle/settings.json`'s path derives from `home` only, entirely apart from `CRADLE_STATE_DIR` (which only ever means the state root described above, never the alias table) — redirecting where session history lives never silently moves where aliases are read from. The filename collides with an agent folder's own pi-native `settings.json`, but they are different files with different schema authorities: cradle owns the global one, so unknown keys there warn as schema errors; an agent folder's `settings.json` stays pi-schema — cradle never validates pi's keys, it warns only that keys it doesn't map won't reach pi.
 
@@ -63,11 +63,11 @@ The agent's role, instructions, and personality in Markdown — pi's [system-pro
 - **`SYSTEM.md`** _replaces_ pi's default coding-assistant prompt (`--system-prompt <path>`). Use it when the agent should not carry pi's built-in assistant framing. Context files and skills are still appended by pi.
 - **`APPEND_SYSTEM.md`** _appends_ to pi's default prompt (`--append-system-prompt <path>`). Use it to layer role and instructions on top of the built-in framing.
 
-A folder may ship both — cradle passes both flags, and pi uses `SYSTEM.md` as the base with `APPEND_SYSTEM.md` appended on top. pi can't discover either file in an arbitrary folder, so cradle passes the paths explicitly; passing a flag also replaces pi's own discovery of that file, so a personal global `~/.pi/agent/SYSTEM.md` or `APPEND_SYSTEM.md` never bleeds into an agent run. A folder with neither file is not an agent; `cradle run` fails with a pointer to this spec (and a rename hint when it finds a legacy `AGENTS.md`, which maps to `APPEND_SYSTEM.md`).
+A folder may contain both files. Cradle passes each supplied file explicitly. Pi uses `SYSTEM.md` as the base and appends `APPEND_SYSTEM.md`. Each flag takes precedence over Pi's discovery of the corresponding file.
 
 ### `settings.json`
 
-pi's native settings shape. v1 honors the model-selection keys and warns on the rest:
+Cradle reads the model-selection keys from Pi's settings format.
 
 ```json
 {
@@ -86,13 +86,13 @@ These are passed explicitly as `--provider`/`--model`/`--thinking`, so the machi
   "packages": [
     "npm:pi-example-tool",
     "npm:@scope/tool@1.2.0",
-    { "source": "npm:pi-multi-tool", "extensions": ["extensions/*.ts", "!extensions/legacy.ts"] }
+    { "source": "npm:pi-multi-tool", "extensions": ["extensions/*.ts", "!extensions/debug.ts"] }
   ],
   "npmCommand": ["npm"]
 }
 ```
 
-Only `npm:<name>[@<version>]` sources are supported — pi also accepts `git:`, `https://`, `ssh://`, and local-path sources, but cradle installs the package itself (agent runs pass `--no-extensions`, so pi's own package loader never runs for them), and those other source forms are warned and dropped rather than installed. Before the sandbox spawns, cradle installs each declared package into a private npm project at `<state>/npm` via the `npmCommand` prefix (a single command naming one of `npm`, `pnpm`, `yarn`, or `bun` — a folder can't supply arbitrary installer argv; default `npm`, so `npm install --ignore-scripts` — package lifecycle scripts never run on the host; reinstalled only when the resolved dependency set changes), then resolves each installed package's extensions into explicit `-e` flags — pi loads explicit `-e` paths even under `--no-extensions`.
+Only `npm:<name>[@<version>]` sources are supported — pi also accepts `git:`, `https://`, `ssh://`, and local-path sources, but cradle installs the package itself (agent runs pass `--no-extensions`, so pi's own package loader never runs for them), and those other source forms are warned and dropped rather than installed. Before the sandbox spawns, cradle installs each declared package into a private npm project at `<state>/npm` via the `npmCommand` prefix (a single command naming one of `npm`, `pnpm`, `yarn`, or `bun` — a folder can't supply arbitrary installer argv; default `npm`, so `npm install --ignore-scripts` — package lifecycle scripts never run on the host; reinstalled when the generated package manifest changes or `node_modules` is missing), then resolves each installed package's extensions into explicit `-e` flags — pi loads explicit `-e` paths even under `--no-extensions`.
 
 Discovery mirrors pi's own order: the `package.json` `pi.extensions` entries (each a file, a directory of extensions, or a glob, with the manifest's own `!`/`+`/`-` overrides applied), else a convention `extensions/` directory, else a top-level `index.ts`/`index.js`. A directory contributes its top-level `*.ts`/`*.js` files plus each subdirectory's `index.ts`/`index.js` — the same shapes cradle discovers in an agent's own `extensions/`.
 
@@ -157,7 +157,7 @@ export default function (pi: ExtensionAPI): void {
 }
 ```
 
-Cradle loads Pi’s MCP built-ins first, then generated provider and MCP registrations, the nono fallback when sandboxed, host terminal hooks, package extensions, and the agent’s own extensions last.
+Cradle loads Pi's MCP built-ins first, then generated provider and MCP registrations, the nono fallback when sandboxed, and the session workspace extension. Host terminal hooks and package extensions load before the agent's own extensions.
 
 **An agent folder is code.** Extensions execute with the pi process's permissions — the nono sandbox contains them at the OS boundary, but inside it they are unrestricted. Treat a third-party agent folder with the same scrutiny as a repo you'd run.
 
@@ -218,17 +218,17 @@ cron: '0 9 * * 1-5'
 ---
 ```
 
-| Key           | Required | Meaning                                                                                      |
-| ------------- | -------- | -------------------------------------------------------------------------------------------- |
-| `cron`        | no       | five-field expression, or an `@hourly` / `@daily` / `@weekly` / `@monthly` / `@yearly` macro |
-| `name`        | no       | display label for `cradle task list` and the pi session name; defaults to the filename       |
-| `description` | no       | shown in `cradle task list`                                                                  |
+| Key           | Required | Meaning                                                                                               |
+| ------------- | -------- | ----------------------------------------------------------------------------------------------------- |
+| `cron`        | no       | five-field expression, or an `@hourly` / `@daily` / `@weekly` / `@monthly` / `@yearly` macro          |
+| `name`        | no       | display label for `cradle task list` and the Pi session name. Defaults to the filename without `.md`. |
+| `description` | no       | shown in `cradle task list`                                                                           |
 
-Everything below the closing `---` is the prompt, verbatim. The filename is the task's identity (`daily-report.md` → `daily-report`), so it must be a bare name — letters, digits, `.`, `-`, `_` — since it also becomes a launchd label and a systemd unit name. Skills need no wiring: the folder's `skills/` already rides `--skill`, so a body can name a skill exactly as an interactive turn would.
+Cradle trims the Markdown body to form the prompt and skips empty prompts. The filename without `.md` identifies the task and becomes part of its OS timer name. It must start with a letter or digit and may also contain dots, hyphens, and underscores. The agent's `skills/` directory is available to task runs.
 
-Task runs started from a terminal keep their launch cwd. Timer install creates `~/.cradle/agents/<agent_id>/tasks/<name>/work/` and uses it as the timer cwd. Launches with a cwd inside the agent state directory pass `--no-context-files`. Both modes use the regular sandbox grants for the launch cwd and agent state directory.
+Every task run generates a fresh session ID, passes it to Pi as `--session-id`, and creates `sessions/<session_id>/tmp/` before launching Pi there. Timers start Cradle in the agent's `tasks/` log directory and use the same task launch path. Pi receives `--no-context-files` because its cwd is inside the agent state directory. Sandboxed tasks use the regular grants for that cwd and the agent state directory.
 
-Each task run starts a fresh Pi conversation. Pi saves its transcript to `tasks/<name>/sessions/` under the agent state directory and the workspace extension creates `<session_id>/tmp/` there. Before launch, Cradle prunes entries last modified more than 14 days ago from that task's sessions directory. Arguments after `cradle task run <dir> <name> --` reach Pi before the task prompt. Cradle reserves session selection and storage flags for task runs.
+Pi saves task transcripts in the agent's shared `sessions/` directory. The workspace extension exposes the task's scratch directory as `$CRADLE_SESSION_TMP`. Arguments after `cradle task run <dir> <name> --` reach Pi before the task prompt. Cradle reserves session selection and storage flags for task runs.
 
 `cradle task install` writes timers for scheduled tasks and removes leftover timers for manual tasks. launchd and systemd invoke `cradle task run <folder> <name>` and append output to `~/.cradle/agents/<id>/tasks/<name>.log`. Timer removal uses the agent ID and task name. Cradle confirms ownership from the launchd arguments, the systemd service command, or the systemd timer's recorded agent path.
 
@@ -247,31 +247,29 @@ Two cron expressions are rejected rather than silently mistranslated: one constr
 
 Cradle translates the folder into explicit pi flags — never into files inside `~/.pi/agent`:
 
-| Agent folder                      | pi mechanism                                                                                         |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `SYSTEM.md`                       | `--system-prompt <path>` (replaces pi's default prompt)                                              |
-| `APPEND_SYSTEM.md`                | `--append-system-prompt <path>` (appends to it)                                                      |
-| `settings.json` model keys        | `--provider` / `--model` / `--thinking`                                                              |
-| `mcp.json`                        | generated `-e` extension → `pi.registerMcpServer(…)`                                                 |
-| `models.json`                     | generated `-e` extension → `pi.registerProvider(…)`                                                  |
-| `settings.json` `packages`        | per-agent npm install → each package's selected extensions as `-e`                                   |
-| `skills/`                         | `--skill <dir>`                                                                                      |
-| `extensions/`                     | `-e <file>` per extension, verbatim, loaded last                                                     |
-| `tasks/<name>.md`                 | `--session-dir <state>/tasks/<name>/sessions` plus `--print --name <label> --no-approve -- <prompt>` |
-| interactive session history       | `--session-dir ~/.cradle/agents/<id>/sessions`                                                       |
-| isolation from personal pi config | `--no-extensions --no-skills --no-prompt-templates` (host terminal hooks load explicitly)            |
+| Agent folder                      | pi mechanism                                                                              |
+| --------------------------------- | ----------------------------------------------------------------------------------------- |
+| `SYSTEM.md`                       | `--system-prompt <path>` (replaces pi's default prompt)                                   |
+| `APPEND_SYSTEM.md`                | `--append-system-prompt <path>` (appends to it)                                           |
+| `settings.json` model keys        | `--provider` / `--model` / `--thinking`                                                   |
+| `mcp.json`                        | generated `-e` extension → `pi.registerMcpServer(…)`                                      |
+| `models.json`                     | generated `-e` extension → `pi.registerProvider(…)`                                       |
+| `settings.json` `packages`        | per-agent npm install → each package's selected extensions as `-e`                        |
+| `skills/`                         | `--skill <dir>`                                                                           |
+| `extensions/`                     | `-e <file>` per extension, verbatim, loaded last                                          |
+| `tasks/<name>.md`                 | `--session-id <id> --no-context-files --print --name <label> --no-approve -- <prompt>`    |
+| session history                   | `--session-dir ~/.cradle/agents/<id>/sessions`                                            |
+| isolation from personal pi config | `--no-extensions --no-skills --no-prompt-templates` (host terminal hooks load explicitly) |
 
 Generated extensions land in `~/.cradle/agents/<id>/extensions/` (regenerated every run) with the agent folder's absolute paths baked in as constants.
 
 ### Why argv composition instead of `PI_CODING_AGENT_DIR`
 
-pi supports redirecting its whole agent home via the `PI_CODING_AGENT_DIR` env var — the obvious hermetic design. Cradle uses argv instead: argv survives sandboxing regardless of environment handling, so one composition path runs identically sandboxed and unsandboxed. Historically this was load-bearing, not just tidy: pi ≤ 0.80.6 shipped on Bun 1.3.10, whose [bun#27802](https://github.com/oven-sh/bun/issues/27802) emptied `process.env` inside the nono seatbelt whenever cwd sat under `$HOME` (the normal case), and pi resolves its agent dir before extensions load, so nothing could repair a dropped env var after the fact. Bun fixed this silently in 1.3.12 (the issue remains open upstream); pi 0.80.7 is the first release on a fixed Bun (1.3.14).
+Cradle passes Pi its configuration through explicit arguments and extension paths. This lets every agent use the same Pi installation and keeps its prompts and extensions in the agent folder.
 
-Consequences, accepted for v1:
-
-- pi still reads the personal `~/.pi/agent/settings.json` (cosmetics like theme — the only place those keys apply; the folder's own copies warn, see [`settings.json`](#settingsjson)), shares its `auth.json`, and writes trust decisions to the personal `trust.json`. Model selection never leaks: agent-defined provider/model/thinking are always passed explicitly.
-- `--no-extensions` also disables the _personal_ `~/.pi/agent/settings.json`'s own `packages` inside agent runs — those never load, intentional isolation. This is distinct from an agent folder's own `settings.json` `packages`, which cradle resolves and installs itself (see [`settings.json`](#settingsjson) above) and loads via explicit `-e` flags, since explicit `-e` paths load even under `--no-extensions`.
-- Project context files (`AGENTS.md`/`AGENTS.md` in your cwd) still load; that's the target project's context and it's desirable.
+- Pi uses its personal configuration directory for settings such as theme, authentication, and project trust. Cradle passes any agent-defined provider, model, and thinking level as flags.
+- Cradle loads the agent's package extensions through explicit `-e` flags. Pi's automatic personal extension and package discovery is disabled.
+- Cradle passes `--no-context-files` whenever Pi starts inside the agent's state directory, including for every task run.
 
 The mise env override breaks the argv-only rule on purpose: sandboxed runs export `MISE_CACHE_DIR=~/.cradle/agents/<id>/mise-cache`. The generated per-agent profile deliberately denies the shared `~/Library/Caches/mise` — a poisoned `bin_paths` cache written there would redirect which binaries the user's later, unsandboxed mise execs resolve to, invisibly and machine-globally. Without an override, every sandboxed `mise exec` (which pi/nono resolution can trigger via mise shims) fails to write that cache and spams `mise WARN failed to write cache file`. Pointing `MISE_CACHE_DIR` at a private cache inside the already-granted state dir instead gives mise a location it can write to — warnings gone, cache works — without ever exposing the shared host cache to a sandboxed process. mise creates the directory itself; cradle never pre-creates or wipes it. This doesn't undermine the argv rationale above: it configures mise, not pi, and pi's own configuration stays entirely on argv. The failure mode if this env var were ever stripped is benign — mise falls back to the shared cache and the warnings return, nothing breaks.
 
@@ -294,16 +292,10 @@ can identify Pi behind nono. This configures the terminal, not Pi.
 
 Native hook reporting is supported on macOS and Linux.
 
-## Order of support
+## Planned folder entries
 
-1. `SYSTEM.md` / `APPEND_SYSTEM.md` — v1
-2. `settings.json` / `models.json` — v1
-3. `skills/` — v1
-4. `extensions/` — v1
-5. `nono.json` — v1
-6. `tasks/` — v1: headless prompts with optional cron timers (daily reports, digests, and on-demand runs)
-7. `subagents/` — planned: delegated specialist agents
-8. `channels/` — planned: the same agent on Slack, Discord, Teams, web
-9. `connections/` — planned: service auth (GitHub, Stripe, Linear) for tools
+- `subagents/` for delegated specialist agents
+- `channels/` for running an agent through Slack, Discord, Teams, or the web
+- `connections/` for tool authentication
 
-Future dirs (`subagents/`, `channels/`, `connections/`) will land as sugar over the same substrate: generated or pass-through pi extensions.
+These entries are planned as generated or pass-through Pi extensions.

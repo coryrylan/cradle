@@ -12,11 +12,14 @@ my-agent/
   skills/             optional   markdown playbooks, loaded when relevant
   tasks/              optional   headless prompts with optional cron timers
   nono.json           optional   sandbox posture
-  settings.json       optional   pi-native settings (model selection)
+  settings.json       optional   pi-native settings (model selection, packages)
   models.json         optional   pi-native custom provider definitions
   mcp.json            optional   pi-native MCP server definitions
-  SYSTEM.md           required   system prompt (role + instructions)
+  SYSTEM.md           required*  replace Pi's system prompt
+  APPEND_SYSTEM.md    required*  append to Pi's system prompt
 ```
+
+`*` Include at least one system prompt file.
 
 ```sh
 curl -fsSL https://coryrylan.github.io/cradle/install.sh | bash

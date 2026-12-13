@@ -27,9 +27,9 @@ With that in place, `cradle run my-agent` works from anywhere and starts in `~/d
 | `my-agent`                                 | Checked against the alias table first; falls back to the relative path `./my-agent` only when no alias is defined. |
 | `./my-agent`, `../x`, `/abs/x`, `~/x`, `.` | Always a path — never looked up as an alias.                                                                       |
 
-A bare name is anything without a path separator that doesn't start with `.` or `~`. Anything already path-shaped skips the alias table entirely.
+An alias name starts with a letter or digit and may also contain dots, hyphens, and underscores. Explicit paths skip the alias table.
 
-The alias path resolves to an absolute path before the agent folder loads. `cradle run my-agent` and `cradle run ~/dev/agents/my-agent/` share the same state dir and agent ID, but only the named alias uses its configured `cwd`. The effective cwd is used for the pi process and the sandbox's read-write project grant or mount. Task runs started from a terminal use its cwd. Installed timers launch from the task's `work/` directory in agent state.
+The alias path resolves to an absolute path before the agent folder loads. `cradle run my-agent` and `cradle run ~/dev/agents/my-agent/` share the same state directory and agent ID. The alias's `cwd` sets the working directory and sandbox project grant for `cradle run my-agent`. [Task runs](tasks/) use the alias to find the agent folder and start Pi in the session's scratch directory.
 
 ## Shadowing
 
@@ -39,6 +39,6 @@ When a bare name matches neither an alias nor a cwd-relative directory, the erro
 
 ## Config is not state
 
-`~/.cradle/settings.json`'s path derives from your home directory only, entirely apart from `CRADLE_STATE_DIR` (which controls where session history and generated extensions live — see [Commands](../commands/)). Redirecting where state lives never silently moves where aliases are read from.
+`~/.cradle/settings.json`'s path derives from your home directory only, entirely apart from `CRADLE_STATE_DIR` (which controls where session history and generated extensions live — see [Commands](commands/)). Redirecting where state lives never silently moves where aliases are read from.
 
-The filename collides with an agent folder's own pi-native `settings.json`, but they're different files with different schema authorities: cradle owns the global alias file, so an unknown key there warns. An agent folder's own `settings.json` is pi's schema — cradle stays silent on keys it doesn't recognize there and defers to pi.
+The global `settings.json` holds Cradle aliases. An agent folder's [`settings.json`](agent-folders/) configures model selection and extension packages. Cradle warns about keys it cannot use in either file.

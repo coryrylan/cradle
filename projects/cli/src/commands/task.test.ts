@@ -139,16 +139,17 @@ describe('planTask', () => {
       const [row] = plan.rows;
       expect(row?.slug).toBe('nightly');
       expect(row?.name).toBe('Nightly report');
-      expect(row?.cwd).toBe(join(stateDirFor(agentDir, stateRootFor(home)), 'tasks', 'nightly', 'work'));
+      expect(row?.cwd).toBe(join(stateDirFor(agentDir, stateRootFor(home)), 'sessions', '<session-id>', 'tmp'));
       expect(row?.status).toBe('not-installed');
       expect(row?.nextFire).not.toBeNull();
       expect(row?.cronError).toBeUndefined();
       expect(row?.description).toBeUndefined();
     });
 
-    it('shows the timer launch directory without creating it', async () => {
+    it('shows the scheduled session cwd without creating a sessions directory', async () => {
       await addTask('brief.md', { cron: "'@daily'" }, 'Summarize.');
-      const timerCwd = join(stateDirFor(agentDir, stateRootFor(home)), 'tasks', 'brief', 'work');
+      const sessions = join(stateDirFor(agentDir, stateRootFor(home)), 'sessions');
+      const timerCwd = join(sessions, '<session-id>', 'tmp');
       const plan = await planTask({ dir: agentDir, action: 'list' }, darwinDeps());
       const row = plan.rows.find(candidate => candidate.slug === 'brief');
       expect(row?.cwd).toBe(timerCwd);
@@ -157,7 +158,7 @@ describe('planTask', () => {
         .find(line => line.includes(timerCwd));
       expect(cwdLine?.trim().replace(/\s+/g, ' ')).toBe(`cwd: ${timerCwd} (timer)`);
       expect(plan.warnings).toEqual([]);
-      expect(await exists(timerCwd)).toBe(false);
+      expect(await exists(sessions)).toBe(false);
     });
 
     it('should carry the frontmatter description onto the list row', async () => {
@@ -188,7 +189,7 @@ describe('planTask', () => {
       expect(title).toBe('described — Described');
       expect(description).toMatch(/^\s+description:\s+Summarize commits$/);
       expect(cronLine).toContain('0 9 * * *');
-      expect(cwdLine).toContain(join(stateDirFor(agentDir, stateRootFor(home)), 'tasks', 'described', 'work'));
+      expect(cwdLine).toContain(join(stateDirFor(agentDir, stateRootFor(home)), 'sessions', '<session-id>', 'tmp'));
       expect(timerLine).toContain('not installed');
       // One shared value column regardless of label length. The shared column is the contract; its
       // width is layout, so the assertion stays tolerant of how much padding produces it.
@@ -281,11 +282,11 @@ describe('planTask', () => {
     });
 
     it.each(['darwin', 'linux'] as const)(
-      'reports stale for a timer using the old task work directory on %s',
+      'reports stale for a timer whose launch directory changed on %s',
       async platform => {
         const deps = platform === 'darwin' ? darwinDeps() : linuxDeps();
         const flags = { dir: agentDir, slug: 'nightly' };
-        const timerCwd = join(stateDirFor(agentDir, stateRootFor(home)), 'tasks', 'nightly', 'work');
+        const timerCwd = join(stateDirFor(agentDir, stateRootFor(home)), 'tasks');
         const plan = await planTask({ ...flags, action: 'install' }, deps);
         const install = async () => materializeTask(plan, { run: okRunner() });
         const status = async () => (await planTask({ dir: agentDir, action: 'list' }, deps)).rows[0]?.status;
@@ -294,7 +295,7 @@ describe('planTask', () => {
 
         const file = installTarget(plan)?.timerPlan.files.find(artifact => artifact.content.includes(timerCwd));
         if (file === undefined) throw new Error('Timer artifact has no working directory');
-        await writeFile(file.path, file.content.replace(timerCwd, join(root, 'old-project')));
+        await writeFile(file.path, file.content.replace(timerCwd, join(root, 'other-dir')));
         expect(await status()).toBe('stale');
         await install();
         expect(await status()).toBe('installed');
@@ -310,7 +311,7 @@ describe('planTask', () => {
       const report = formatTaskList(plan.rows);
       expect(report).toContain('nightly — Nightly report');
       expect(report).toContain('0 9 * * *');
-      expect(report).toContain(join(stateDirFor(agentDir, stateRootFor(home)), 'tasks', 'nightly', 'work'));
+      expect(report).toContain(join(stateDirFor(agentDir, stateRootFor(home)), 'sessions', '<session-id>', 'tmp'));
       expect(report).toContain('not installed');
     });
 
@@ -458,27 +459,27 @@ describe('materializeTask', () => {
     const plan = await planTask({ dir: agentDir, action: 'install' }, darwinDeps());
     await materializeTask(plan, { run: okRunner() });
     const target = installTarget(plan);
-    expect(await exists(target?.cwd ?? '')).toBe(true);
+    expect(await exists(target?.timerCwd ?? '')).toBe(true);
     expect(await exists(join(stateDirFor(agentDir, stateRootFor(home)), 'tasks'))).toBe(true);
   });
 
-  it('creates the timer cwd on install and keeps session scratch files and logs on removal', async () => {
+  it('creates the timer log directory on install and keeps session scratch files and logs on removal', async () => {
     const flags = { dir: agentDir, slug: 'nightly' };
     const plan = await planTask({ ...flags, action: 'install' }, darwinDeps());
     const stateDir = stateDirFor(agentDir, stateRootFor(home));
     expect(await exists(stateDir)).toBe(false);
     await materializeTask(plan, {
       run: async () => {
-        expect(await exists(join(stateDir, 'tasks', 'nightly', 'work'))).toBe(true);
+        expect(await exists(join(stateDir, 'tasks'))).toBe(true);
+        expect(await exists(join(stateDir, 'tasks', 'nightly', 'work'))).toBe(false);
+        expect(await exists(join(stateDir, 'sessions'))).toBe(false);
         return { exitCode: 0, stdout: '', stderr: '' };
       }
     });
     const artifact = installTarget(plan)?.timerPlan.files[0]?.content;
-    expect(artifact).toContain(
-      `<key>WorkingDirectory</key>\n  <string>${join(stateDir, 'tasks', 'nightly', 'work')}</string>`
-    );
+    expect(artifact).toContain(`<key>WorkingDirectory</key>\n  <string>${join(stateDir, 'tasks')}</string>`);
     expect(artifact).toContain('<key>CRADLE_STATE_DIR</key>');
-    const scratchDir = join(stateDir, 'tasks', 'nightly', 'sessions', 'session-id', 'tmp');
+    const scratchDir = join(stateDir, 'sessions', 'session-id', 'tmp');
     const output = join(scratchDir, 'report.md');
     const log = join(stateDir, 'tasks', 'nightly.log');
     await mkdir(scratchDir, { recursive: true });

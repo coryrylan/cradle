@@ -1,5 +1,5 @@
 ---
-{ title: 'Commands', description: 'The cradle run and cradle doctor command reference.', layout: 'index.11ty.js' }
+{ title: 'Commands', description: 'The cradle run, task, and doctor command reference.', layout: 'index.11ty.js' }
 ---
 
 # Commands
@@ -22,20 +22,20 @@ cradle task list ./my-agent              # tasks, cron, next fire, timer status
 cradle task install ./my-agent           # reconcile native OS timers with task files
 cradle task install ./my-agent --dry-run # preview timer writes and removals
 cradle task run ./my-agent daily-report  # fire one task now, in the foreground
-cradle task remove ./my-agent [name]     # unload + delete (every task, or one)
+cradle task remove ./my-agent daily-report # unload and delete one timer
 ```
 
 ## How `cradle run` works
 
-The agent runs in _your_ working directory by default — the agent folder is a parameter (default `.`), not a place cradle changes into. A [global alias](../aliases/) can set an optional startup `cwd` for named interactive runs. Task runs started from a terminal keep its cwd. Installed timers launch from the task's `work/` directory in agent state. Each Pi session gets a `<session_id>/tmp/` scratch directory under its session storage, available to shell commands as `$CRADLE_SESSION_TMP`. Resuming a session reuses its scratch directory. `--dry-run` prints the generated-extension write plan and the composed command without spawning anything or requiring `pi` or `nono` to be installed.
+`cradle run` starts Pi in your current working directory by default. A [global alias](aliases/) can set a startup `cwd` for named runs. The agent folder defaults to `.`. `--dry-run` prints the planned writes, working directory, and command without launching Pi or checking for `pi` and `nono`.
 
 Everything after `--` is forwarded verbatim to `pi`. Use it for `pi`'s own flags, like `--resume` or `-p "prompt"`, without cradle trying to interpret them.
 
-Per-agent runtime state — generated extensions and session history — lives under `~/.cradle/agents/<name>-<hash>/`, outside the agent folder itself. That keeps the folder clean and committable: nothing a run writes ends up in your agent's source tree.
+Cradle stores generated extensions and Pi transcripts under `~/.cradle/agents/<name>-<id>/`. Set `CRADLE_STATE_DIR` to change the `~/.cradle` state root. Each Pi session gets a scratch directory at `sessions/<session_id>/tmp/`, available as `$CRADLE_SESSION_TMP`. A resumed session reuses that directory. [Task runs](tasks/) start in their own fresh scratch directory.
 
 ## MCP servers
 
-Cradle enables Pi’s built-in MCP, codemode, and tool-search support. Add `mcp.json` to an agent folder to register its servers; personal and trusted project MCP configurations also apply. Use `/mcp` inside the session to inspect connections. Pass `-- --no-mcp` to disable built-in MCP for one run. See [Agent Folders](../agent-folders/#mcpjson) for configuration and precedence.
+Cradle enables Pi’s built-in MCP, codemode, and tool-search support. Add `mcp.json` to an agent folder to register its servers; personal and trusted project MCP configurations also apply. Use `/mcp` inside the session to inspect connections. Pass `-- --no-mcp` to disable built-in MCP for one run. See [Agent Folders](agent-folders/) for configuration and precedence.
 
 ## Herdr and Moshi
 
@@ -57,8 +57,8 @@ Nono receives connect-only access to the exact socket files. The generated profi
 | `--verbose`                     | Drop `nono`'s `--silent` flag to show its capabilities banner.                                                                                                                          |
 | `-- <args>`                     | Forward everything after `--` to `pi` verbatim.                                                                                                                                                             |
 
-See [Sandbox](../sandbox/) for how `--offline`, `--allow-host`, `--no-sandbox`, and a folder’s `nono.json` interact.
+See [Sandbox](sandbox/) for how `--offline`, `--allow-host`, `--no-sandbox`, and a folder’s `nono.json` interact.
 
 ## Doctor
 
-`cradle doctor` checks `pi` (required), `nono`/`mise`, and your platform’s timer backend — `launchctl` on macOS, `systemctl` on Linux — (recommended, each with its resolved path and version). `cradle run` launches `pi` in your current working directory or the alias’s configured `cwd`, sandboxed through nono when `nono.json` enables it, bare with a warning otherwise.
+`cradle doctor` checks `pi`, `nono`, `mise`, and the timer manager on macOS or Linux. It reports resolved paths and any available versions. Its exit code is nonzero when `pi` is missing.

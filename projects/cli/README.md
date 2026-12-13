@@ -79,7 +79,7 @@ cradle task run ./my-agent daily-report  # fire one task now, in the foreground
 cradle task remove ./my-agent          # unload + delete
 ```
 
-The agent runs in _your_ working directory unless a named alias sets a default `cwd`; the agent folder is a parameter (default `.`). Everything after `--` is forwarded verbatim to pi. `--dry-run` prints the generated-extension write plan and the composed command without spawning (and without requiring the bins to be installed). Per-agent state lives under `~/.cradle/agents/<agent_id>/`. Pi transcripts live directly under `sessions/`. Cradle creates `sessions/<session_id>/tmp/` when each session starts and exposes it to shell commands as `$CRADLE_SESSION_TMP`. Resuming a session reuses its directory.
+`cradle run` starts in your working directory unless an alias sets `cwd`. The agent folder defaults to `.`. Everything after `--` is forwarded to Pi. `--dry-run` prints planned writes, the working directory, and the launch command. Per-agent state lives under `~/.cradle/agents/<agent_id>/`. Pi saves transcripts under `sessions/`, and Cradle exposes each session's scratch directory as `$CRADLE_SESSION_TMP`. Resuming a session reuses its scratch directory.
 
 ### Herdr and Moshi
 
@@ -114,7 +114,7 @@ cron: '0 9 * * 1-5'
 
 `cradle task install` installs launchd or systemd timers for tasks with `cron` and removes leftover timers for manual tasks. Bulk install and remove also clean up timers for deleted task files. `cradle task list` marks those timers `orphaned` and shows their removal commands. On Windows, task runs and listing work and scheduled tasks show `timer: unsupported on this platform`. Timer output lands in `~/.cradle/agents/<id>/tasks/<name>.log`.
 
-A task run started from a terminal keeps its cwd. Timer install creates `~/.cradle/agents/<id>/tasks/<name>/work/` for that timer. Launches inside the agent's state directory pass `--no-context-files`. Every task run starts a fresh Pi conversation and stores its transcript under `tasks/<name>/sessions/` in the state directory, alongside its `<session_id>/tmp/` scratch directory. Each task run prunes entries in that sessions directory last modified more than 14 days ago. Interactive sessions use the top-level `sessions/`. Forward Pi flags with `cradle task run <dir> <name> -- <pi flags>`. Cradle reserves session selection and storage flags for task runs. See [ARCHITECTURE.md](../../ARCHITECTURE.md#tasks) for the full format.
+Manual and scheduled tasks start in a fresh scratch directory at `~/.cradle/agents/<id>/sessions/<session_id>/tmp/` with `--no-context-files`. Relative paths resolve there, and Pi stores the transcript alongside interactive sessions in the agent's `sessions/` directory. Forward Pi flags with `cradle task run <dir> <name> -- <pi flags>`. Cradle reserves session selection and storage flags for task runs. See [ARCHITECTURE.md](../../ARCHITECTURE.md#tasks) for the full format.
 
 ### Global agent aliases (`~/.cradle/settings.json`)
 
@@ -128,11 +128,11 @@ The `dir` positional accepts a bare name instead of a path — `cradle run my-ag
 }
 ```
 
-The optional `cwd` sets the startup directory for `cradle run my-agent`; without it, the terminal's cwd is used. Like `path`, it accepts absolute, `~/`, and `$HOME/` paths. It must point to an existing directory, or the run fails before setup. It also determines the sandbox's project grant. Task runs started from a terminal keep its cwd. Installed timers launch from the task's `work/` directory under agent state. `--dry-run` prints the effective cwd alongside the command. A bare name (no `/`, not `.`/`~`-led) checks the alias table first, falling back to the cwd-relative path (`./my-agent`) when no alias is defined — anything already path-shaped (`./x`, `../x`, `/abs/x`, `~/x`, `.`) is never looked up as an alias. See [ARCHITECTURE.md](../../ARCHITECTURE.md#global-agent-aliases) for the full resolution rules.
+The optional `cwd` sets the startup directory for `cradle run my-agent`; without it, the terminal's cwd is used. Like `path`, it accepts absolute, `~/`, and `$HOME/` paths. It must point to an existing directory, or the run fails before setup. It also determines the sandbox's project grant. Task runs start Pi in their session scratch directory. `--dry-run` prints the effective cwd alongside the command. A bare name (no `/`, not `.`/`~`-led) checks the alias table first, falling back to the cwd-relative path (`./my-agent`) when no alias is defined — anything already path-shaped (`./x`, `../x`, `/abs/x`, `~/x`, `.`) is never looked up as an alias. See [ARCHITECTURE.md](../../ARCHITECTURE.md#global-agent-aliases) for the full resolution rules.
 
 Sandbox precedence: `--no-sandbox` disables isolation; `--sandbox` forces it on; otherwise `nono.json` controls it. Restrictive network flags (`--offline`/`--allow-host`) force isolation when the folder has not enabled it. With no sandbox configuration or restrictive flags, cradle runs bare `pi` with an OS-isolation warning. `--sandbox` uses the folder’s grants when present.
 
-Each sandboxed nono run generates its own profile at `~/.cradle/agents/<id>/nono-profile.json` and points `nono run --profile` at it. Place `nono.json` in the agent root to extend the built-in base profile with grants such as tool data directories. The agent folder holds the policy, so no separate setup step is needed.
+Before launching a sandboxed run, Cradle writes the agent's profile at `~/.cradle/agents/<id>/nono-profile.json` and passes that path to `nono run --profile`. Place `nono.json` in the agent root to add grants such as tool data directories to the built-in profile.
 
 ```json
 {

@@ -8,7 +8,7 @@
 
 # Sandbox
 
-Place `nono.json` at the root of the agent folder alongside its system prompt. Move any existing `sandbox/nono.json` to the root to keep its policy active.
+Place `nono.json` at the root of the agent folder alongside its system prompt.
 
 ## Sandbox behavior
 
@@ -20,7 +20,7 @@ Sandbox precedence: `--no-sandbox` disables isolation; `--sandbox` forces it on;
 
 ## nono.json
 
-Declaring `nono.json` runs the agent inside the [nono](https://github.com/nolabs-ai/nono) filesystem sandbox: read-write on your current working directory, read-only on the agent folder. The file widens or tightens the sandbox posture declaratively:
+`nono.json` configures the sandbox. Cradle grants read and write access to Pi's working directory and the agent's state directory, and read access to the agent folder. [Task runs](tasks/) use their session scratch directory as Pi's working directory.
 
 ```json
 {
@@ -133,9 +133,9 @@ Some tools need OS capabilities the conservative base profile denies. `nono.json
 
 `unix_socket_dir_bind` is non-recursive. Point it only at a dedicated socket directory, never a broad parent such as `~` or `/tmp`. Port `0` is nono's macOS-only outbound localhost wildcard; Linux requires explicit ports. The two macOS rules are IPC/IOKit capabilities only — filesystem and network boundaries stay intact. Chrome's **own** nested sandbox can't initialize inside nono's seatbelt (macOS forbids nesting), so its child processes need `--no-sandbox` too, delivered through an agent extension so it travels with the folder.
 
-### Per-agent generated profiles
+### Generated profiles
 
-cradle doesn't keep a shared global nono profile. On each run it generates a per-agent profile at `~/.cradle/agents/<id>/nono-profile.json` — a conservative base merged with that run's grants: your cwd, the agent folder, the state dir, the linked git dir when cwd is a linked worktree or submodule checkout (otherwise every sandboxed git command fails with `fatal: not a git repository`, since the real git dir lives outside cwd), and the `nono.json` entries above. There's no separate setup step: an agent's entire sandbox posture lives in its own directory. Sandboxed runs also get a private mise cache (`MISE_CACHE_DIR` → `~/.cradle/agents/<id>/mise-cache`) so mise works warning-free without exposing the host's shared cache.
+Before launching a sandboxed run, Cradle writes `~/.cradle/agents/<id>/nono-profile.json`. The profile combines the base policy with the run's working directory, agent folder, state directory, and `nono.json` grants. For a linked Git worktree or submodule, it also grants access to the Git directory the checkout references. Cradle sets `MISE_CACHE_DIR` to the agent's `mise-cache/` directory.
 
 Grant paths tightly. nono refuses to start if a grant overlaps its own state root, so **never** grant `~/` or `/Users` wholesale — widen only the specific paths a tool needs (like `~/.agent-browser` above).
 

@@ -4,7 +4,7 @@
 
 # Agent Folders
 
-A folder with a `SYSTEM.md` or `APPEND_SYSTEM.md` is a complete agent. Everything else below is optional — add it as the agent grows. Every supported file uses a pi-native or cross-tool-standard name, and the folder mirrors the layout of pi's own agent dir (`~/.pi/agent/`), so anything written for a personal pi config drops in unchanged.
+A folder with a `SYSTEM.md` or `APPEND_SYSTEM.md` is a complete agent. The optional files below configure the agent's tools, model, and sandbox.
 
 ```
 my-agent/
@@ -12,7 +12,7 @@ my-agent/
   nono.json           optional   sandbox posture
   tasks/              optional   headless prompts with optional cron timers
   skills/             optional   markdown playbooks, loaded when relevant
-  settings.json       optional   pi-native settings (model selection)
+  settings.json       optional   pi-native settings (model selection, packages)
   models.json         optional   pi-native custom provider definitions
   mcp.json           optional   pi-native MCP server definitions
   SYSTEM.md           required*  replace pi's system prompt (role + instructions)
@@ -62,7 +62,7 @@ pi's object form picks which of those extensions load:
 ```json
 {
   "packages": [
-    { "source": "npm:pi-multi-tool", "extensions": ["extensions/*.ts", "!extensions/legacy.ts"] },
+    { "source": "npm:pi-multi-tool", "extensions": ["extensions/*.ts", "!extensions/debug.ts"] },
     { "source": "npm:pi-big-tool", "autoload": false, "extensions": ["+extensions/review.ts"] }
   ]
 }
@@ -127,10 +127,10 @@ export default function (pi: ExtensionAPI): void {
 }
 ```
 
-Cradle loads Pi’s MCP built-ins first, then generated provider and MCP registrations, the nono fallback when sandboxed, host terminal hooks, package extensions, and the agent’s own extensions last.
+Cradle loads Pi's MCP built-ins first, then generated provider and MCP registrations, the nono fallback when sandboxed, and the session workspace extension. Host terminal hooks and package extensions load before the agent's own extensions.
 
 > **An agent folder is code.** Extensions execute with the `pi` process's permissions — the `nono` sandbox contains them at the OS boundary, but inside it they are unrestricted. Treat a third-party agent folder with the same scrutiny as a repo you'd run.
 
 ## nono.json
 
-Configure filesystem grants, network and command policies, and the sandbox opt-out for the [nono](https://github.com/nolabs-ai/nono) backend. See [Sandbox](../sandbox/) for the full reference.
+Configure filesystem grants, network and command policies, and the sandbox opt-out for the [nono](https://github.com/nolabs-ai/nono) backend. See [Sandbox](sandbox/) for the full reference.

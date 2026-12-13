@@ -22,7 +22,7 @@ export interface LaunchSpec {
    * from `agent/state.ts`'s `statePaths`.
    */
   readonly extensionsDir: string;
-  /** Storage for the interactive or task-specific Pi sessions. */
+  /** The agent's shared directory for Pi sessions. */
   readonly sessionsDir: string;
   /** Skip context discovery when the launch cwd lives inside the agent state directory. */
   readonly noContextFiles?: boolean;

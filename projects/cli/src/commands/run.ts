@@ -1,7 +1,8 @@
 // Load an agent folder, plan its pi launch and optional nono profile, then
 // materialize generated files and packages before spawning.
 
-import { exists, lstat, mkdir, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { exists, mkdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 
@@ -20,7 +21,7 @@ import { loadAgentFolder, type AgentFolder, type AgentNetwork } from '../agent/f
 import { composeArgv, type LaunchSpec } from '../agent/launch.js';
 import { emitPackagesManifest, resolvePackageEntries, type NpmPackageSpec } from '../agent/packages.js';
 import { loadTasks, missingTasksDirError, unknownTaskMessage } from '../agent/tasks.js';
-import { stateDirFor, statePaths, stateRootFor, taskStatePaths } from '../agent/state.js';
+import { sessionTmpDir, stateDirFor, statePaths, stateRootFor } from '../agent/state.js';
 import { getTerminalIntegrations, type TerminalIntegrations } from '../agent/terminal-integrations.js';
 import { resolveLinkedGitDir } from '../nono/linked-git-dir.js';
 import { AGENT_PROFILE_FILE, buildProfileJson, findDegenerateSandboxCwd } from '../nono/profiles.js';
@@ -42,7 +43,7 @@ export interface RunFlags {
   readonly verbose?: boolean;
   /**
    * The filename of a headless prompt in `tasks/`, without the extension.
-   * Task runs start a new Pi session with task-specific storage. The body is appended
+   * Task runs start a new Pi session. The body is appended
    * to the launch passthrough as `--print --name <name> --no-approve --
    * <prompt>`, after any user `--` passthrough so it always terminates the
    * argv. Set only by `cradle task run` — and therefore by the OS timers,
@@ -102,8 +103,8 @@ export interface RunPlan {
    * The launch cwd, which a named alias can override for regular runs.
    */
   readonly cwd: string;
-  /** Set for task runs, which prune their own session storage before launch. */
-  readonly task?: string;
+  /** Task runs create their session scratch directory before starting Pi. */
+  readonly createCwd: boolean;
   readonly dryRun: boolean;
 }
 
@@ -122,9 +123,12 @@ export async function planRun(flags: RunFlags, deps: RunDeps = {}): Promise<RunP
   const folder = await loadAgentFolder(dir);
   const stateDir = stateDirFor(folder.dir, stateRootFor(home, baseCwd));
   const taskRun = await resolveTaskRun(flags, folder);
-  const cwd = flags.task === undefined ? (aliasCwd ?? baseCwd) : baseCwd;
-  if (aliasCwd !== undefined && flags.task === undefined) await assertAliasCwd(aliasCwd, flags.dir);
-  const paths = statePaths(stateDir, flags.task);
+  const paths = statePaths(stateDir);
+  const { cwd, sessionId } = await resolveRunCwd(flags, {
+    baseCwd,
+    aliasCwd,
+    sessionsDir: paths.sessionsDir
+  });
   const posture = resolvePosture(flags, folder);
   const dryRun = flags.dryRun ?? false;
   const launch = await buildLaunch({
@@ -132,7 +136,7 @@ export async function planRun(flags: RunFlags, deps: RunDeps = {}): Promise<RunP
     deps,
     folder,
     flags,
-    passthrough: taskRun.passthrough,
+    passthrough: sessionId === undefined ? taskRun.passthrough : ['--session-id', sessionId, ...taskRun.passthrough],
     sandbox: posture.sandbox,
     bins: resolveBins(posture.sandbox, dryRun, deps.which),
     stateDir,
@@ -155,9 +159,27 @@ export async function planRun(flags: RunFlags, deps: RunDeps = {}): Promise<RunP
     packages: buildPackagesPlan(folder, stateDir),
     launch,
     cwd,
-    ...(flags.task !== undefined ? { task: flags.task } : {}),
+    createCwd: sessionId !== undefined,
     dryRun
   };
+}
+
+interface RunCwdContext {
+  readonly baseCwd: string;
+  readonly aliasCwd: string | undefined;
+  readonly sessionsDir: string;
+}
+
+async function resolveRunCwd(
+  flags: RunFlags,
+  { baseCwd, aliasCwd, sessionsDir }: RunCwdContext
+): Promise<{ cwd: string; sessionId?: string }> {
+  if (flags.task === undefined) {
+    if (aliasCwd !== undefined) await assertAliasCwd(aliasCwd, flags.dir);
+    return { cwd: aliasCwd ?? baseCwd };
+  }
+  const sessionId = randomUUID();
+  return { cwd: sessionTmpDir(sessionsDir, sessionId), sessionId };
 }
 
 function includesCwd(stateDir: string, cwd: string): boolean {
@@ -395,7 +417,7 @@ export async function materializeRun(
     throw new Error(`Failed to write agent extensions: ${getErrorMessage(error)}`, { cause: error });
   }
   await mkdir(plan.launch.sessionsDir, { recursive: true });
-  if (plan.task !== undefined) await pruneTaskSessions(plan.launch.stateDir, plan.task);
+  if (plan.createCwd) await mkdir(plan.cwd, { recursive: true });
   if (plan.profile !== null) {
     await mkdir(dirname(plan.profile.path), { recursive: true });
     await writeFile(plan.profile.path, plan.profile.content, 'utf8');
@@ -403,27 +425,6 @@ export async function materializeRun(
   return plan.packages === null
     ? { argv: composeArgv(plan.launch), warnings: [] }
     : await installAndResolvePackages(plan.packages, plan.launch, deps);
-}
-
-const TASK_SESSION_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
-
-async function pruneTaskSessions(stateDir: string, task: string): Promise<void> {
-  const canonicalStateDir = await realpath(stateDir);
-  const { sessionsDir } = taskStatePaths(canonicalStateDir, task);
-  if (relative(sessionsDir, await realpath(sessionsDir)) !== '') {
-    throw new Error(`Cannot prune task sessions through a symlink: ${sessionsDir}`);
-  }
-  const cutoff = Date.now() - TASK_SESSION_RETENTION_MS;
-  const entries = await readdir(sessionsDir);
-  await Promise.all(entries.map(entry => pruneSessionEntry(join(sessionsDir, entry), cutoff)));
-}
-
-async function pruneSessionEntry(path: string, cutoff: number): Promise<void> {
-  try {
-    if ((await lstat(path)).mtimeMs < cutoff) await rm(path, { recursive: true, force: true });
-  } catch (error) {
-    if (!hasErrorCode(error, 'ENOENT')) throw error;
-  }
 }
 
 /** Skip a reinstall when the manifest is unchanged and `node_modules` already exists — npm install is not free. */
