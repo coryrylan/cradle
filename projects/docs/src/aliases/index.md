@@ -13,12 +13,14 @@
 ```json
 {
   "agents": {
-    "my-agent": { "path": "~/dev/agents/my-agent/", "cwd": "~/dev/my-project/" }
+    "develop": { "path": "~/agents/develop", "cwd": "~/dev" }
   }
 }
 ```
 
-With that in place, `cradle run my-agent` works from anywhere and starts in `~/dev/my-project/`. `cwd` is optional; without it, the run starts in your terminal's current directory. Both `path` and `cwd` accept absolute paths, `~/`, or `$HOME/`. An incorrectly shaped `cwd` warns and falls back to the terminal directory without dropping the alias; a `cwd` that is not an existing directory stops the run before setup.
+From your home directory, `cradle run develop` starts Pi in `~/dev`. From `~/dev/games`, the same command starts Pi in `~/dev/games`. Cradle keeps your terminal's working directory when it is the configured `cwd` or one of its subdirectories. From elsewhere, Cradle uses the configured `cwd`. If you omit `cwd`, Cradle uses your terminal's working directory.
+
+Both `path` and `cwd` accept absolute, `~/`, and `$HOME/` paths. An incorrectly shaped `cwd` warns and falls back to the terminal directory. A configured path that is missing or points to a file stops the run before setup.
 
 ## Resolution
 
@@ -29,7 +31,9 @@ With that in place, `cradle run my-agent` works from anywhere and starts in `~/d
 
 An alias name starts with a letter or digit and may also contain dots, hyphens, and underscores. Explicit paths skip the alias table.
 
-The alias path resolves to an absolute path before the agent folder loads. `cradle run my-agent` and `cradle run ~/dev/agents/my-agent/` share the same state directory and agent ID. The alias's `cwd` sets the working directory and sandbox project grant for `cradle run my-agent`. [Task runs](tasks/) use the alias to find the agent folder and start Pi in the session's scratch directory.
+The alias path resolves to an absolute path before the agent folder loads. `cradle run develop` and `cradle run ~/agents/develop` share the same state directory and agent ID. The effective working directory determines the sandbox's project grant.
+
+Task runs use the alias to find the agent folder and start Pi in the session's scratch directory. [How tasks run](tasks/).
 
 ## Shadowing
 

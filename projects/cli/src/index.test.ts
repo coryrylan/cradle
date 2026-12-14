@@ -146,23 +146,33 @@ describe('run command', () => {
     expect(exitCode).toBe(0);
   });
 
-  it('should spawn pi in the alias cwd only when the alias name is used', async () => {
-    const projectDir = join(root, 'project');
+  it('uses the configured alias cwd and preserves subdirectories of it', async () => {
+    const projectDir = join(root, 'dev');
+    const nestedDir = join(projectDir, 'games');
+    const siblingDir = join(root, 'dev-other');
     const fakeBin = join(root, 'bin');
-    await mkdir(projectDir);
+    await mkdir(nestedDir, { recursive: true });
+    await mkdir(siblingDir);
     await mkdir(fakeBin);
     await mkdir(join(root, '.cradle'));
     await writeFile(
       join(root, '.cradle', 'settings.json'),
-      JSON.stringify({ agents: { hello: { path: agentDir, cwd: projectDir } } })
+      JSON.stringify({ agents: { develop: { path: agentDir, cwd: '~/dev' } } })
     );
     const fakePi = join(fakeBin, 'pi');
     await writeFile(fakePi, '#!/bin/sh\npwd\n');
     await chmod(fakePi, 0o755);
     const runEnv = { ...env, HOME: root, PATH: `${fakeBin}:${process.env.PATH ?? ''}` };
-    const named = await runCli(['run', 'hello', '--no-sandbox'], runEnv);
-    expect(named.exitCode).toBe(0);
-    expect(named.stdout.trim()).toBe(await realpath(projectDir));
+    for (const [from, expected] of [
+      [root, projectDir],
+      [projectDir, projectDir],
+      [nestedDir, nestedDir],
+      [siblingDir, projectDir]
+    ] as const) {
+      const named = await runCli(['run', 'develop', '--no-sandbox'], runEnv, from);
+      expect(named.exitCode).toBe(0);
+      expect(named.stdout.trim()).toBe(await realpath(expected));
+    }
     const explicit = await runCli(['run', agentDir, '--no-sandbox'], runEnv);
     expect(explicit.exitCode).toBe(0);
     expect(explicit.stdout.trim()).toBe(await realpath(PKG_ROOT));

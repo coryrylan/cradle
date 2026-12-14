@@ -140,7 +140,7 @@ export async function planRun(flags: RunFlags, deps: RunDeps = {}): Promise<RunP
     sandbox: posture.sandbox,
     bins: resolveBins(posture.sandbox, dryRun, deps.which),
     stateDir,
-    noContextFiles: await isStateCwd(stateDir, cwd),
+    noContextFiles: await isCwdWithin(stateDir, cwd),
     ...paths
   });
   const profile = await buildProfile({
@@ -175,23 +175,24 @@ async function resolveRunCwd(
   { baseCwd, aliasCwd, sessionsDir }: RunCwdContext
 ): Promise<{ cwd: string; sessionId?: string }> {
   if (flags.task === undefined) {
-    if (aliasCwd !== undefined) await assertAliasCwd(aliasCwd, flags.dir);
-    return { cwd: aliasCwd ?? baseCwd };
+    if (aliasCwd === undefined) return { cwd: baseCwd };
+    await assertAliasCwd(aliasCwd, flags.dir);
+    return { cwd: (await isCwdWithin(aliasCwd, baseCwd)) ? baseCwd : aliasCwd };
   }
   const sessionId = randomUUID();
   return { cwd: sessionTmpDir(sessionsDir, sessionId), sessionId };
 }
 
-function includesCwd(stateDir: string, cwd: string): boolean {
-  const path = relative(stateDir, cwd);
+function includesCwd(dir: string, cwd: string): boolean {
+  const path = relative(dir, cwd);
   return path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path);
 }
 
-async function isStateCwd(stateDir: string, cwd: string): Promise<boolean> {
-  if (includesCwd(stateDir, cwd)) return true;
+async function isCwdWithin(dir: string, cwd: string): Promise<boolean> {
+  if (includesCwd(dir, cwd)) return true;
   try {
-    const [realState, realCwd] = await Promise.all([realpath(stateDir), realpath(cwd)]);
-    return includesCwd(realState, realCwd);
+    const [realDir, realCwd] = await Promise.all([realpath(dir), realpath(cwd)]);
+    return includesCwd(realDir, realCwd);
   } catch (error) {
     if (hasErrorCode(error, 'ENOENT') || hasErrorCode(error, 'ENOTDIR')) return false;
     throw error;

@@ -391,6 +391,24 @@ describe('planRun alias resolution', () => {
     expect(profile.filesystem.allow).not.toContain('/work');
   });
 
+  it('keeps the nested sandbox grant when the configured alias cwd is a symlink', async () => {
+    const aliasHome = join(root, 'home');
+    const project = join(root, 'project');
+    const nested = join(project, 'games');
+    const aliasCwd = join(root, 'dev');
+    await mkdir(nested, { recursive: true });
+    await symlink(project, aliasCwd, 'dir');
+    await writeAliasSettings(aliasHome, 'my-agent', agentDir, aliasCwd);
+
+    const plan = await planRun({ dir: 'my-agent' }, { ...deps, home: aliasHome, cwd: nested });
+
+    expect(plan.cwd).toBe(nested);
+    const profile = JSON.parse(plan.profile?.content ?? '{}') as { filesystem: { allow: string[] } };
+    expect(profile.filesystem.allow).toContain(nested);
+    expect(profile.filesystem.allow).not.toContain(aliasCwd);
+    expect(profile.filesystem.allow).not.toContain(project);
+  });
+
   it('should reject a missing or non-directory alias cwd before composing a run', async () => {
     const aliasHome = join(root, 'home');
     const missing = join(root, 'missing');

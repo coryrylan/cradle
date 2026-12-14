@@ -79,7 +79,7 @@ cradle task run ./my-agent daily-report  # fire one task now, in the foreground
 cradle task remove ./my-agent          # unload + delete
 ```
 
-`cradle run` starts in your working directory unless an alias sets `cwd`. The agent folder defaults to `.`. Everything after `--` is forwarded to Pi. `--dry-run` prints planned writes, the working directory, and the launch command. Per-agent state lives under `~/.cradle/agents/<agent_id>/`. Pi saves transcripts under `sessions/`, and Cradle exposes each session's scratch directory as `$CRADLE_SESSION_TMP`. Resuming a session reuses its scratch directory.
+`cradle run` starts in your working directory by default. An alias can set a fallback startup directory with `cwd`. The agent folder defaults to `.`. Everything after `--` is forwarded to Pi. `--dry-run` prints planned writes, the working directory, and the launch command. Per-agent state lives under `~/.cradle/agents/<agent_id>/`. Pi saves transcripts under `sessions/`, and Cradle exposes each session's scratch directory as `$CRADLE_SESSION_TMP`. Resuming a session reuses its scratch directory.
 
 ### Herdr and Moshi
 
@@ -118,17 +118,19 @@ Manual and scheduled tasks start in a fresh scratch directory at `~/.cradle/agen
 
 ### Global agent aliases (`~/.cradle/settings.json`)
 
-The `dir` positional accepts a bare name instead of a path — `cradle run my-agent` resolves against a global name → folder map, so agent folders you keep far from any project don't need a full path from every cwd:
+The `dir` positional accepts an alias defined in `~/.cradle/settings.json`. This example defines an alias for `cradle run develop`.
 
 ```json
 {
   "agents": {
-    "my-agent": { "path": "~/dev/agents/my-agent/", "cwd": "~/dev/my-project/" }
+    "develop": { "path": "~/agents/develop", "cwd": "~/dev" }
   }
 }
 ```
 
-The optional `cwd` sets the startup directory for `cradle run my-agent`; without it, the terminal's cwd is used. Like `path`, it accepts absolute, `~/`, and `$HOME/` paths. It must point to an existing directory, or the run fails before setup. It also determines the sandbox's project grant. Task runs start Pi in their session scratch directory. `--dry-run` prints the effective cwd alongside the command. A bare name (no `/`, not `.`/`~`-led) checks the alias table first, falling back to the cwd-relative path (`./my-agent`) when no alias is defined — anything already path-shaped (`./x`, `../x`, `/abs/x`, `~/x`, `.`) is never looked up as an alias. See [ARCHITECTURE.md](../../ARCHITECTURE.md#global-agent-aliases) for the full resolution rules.
+Run `cradle run develop` from your home directory and Pi starts in `~/dev`. Run it from `~/dev/games` and Pi starts in `~/dev/games`. Cradle keeps your working directory when it is the configured `cwd` or one of its subdirectories. From elsewhere, it uses the configured `cwd`. If you omit `cwd`, Cradle uses your working directory.
+
+Like `path`, `cwd` accepts absolute, `~/`, and `$HOME/` paths. It must point to an existing directory. The effective working directory determines the sandbox's project grant and appears in `--dry-run`. Task runs start Pi in their session scratch directory. A bare name checks the alias table first and falls back to a local folder of the same name. Explicit paths such as `./my-agent` go straight to the folder. [Full alias resolution rules](../../ARCHITECTURE.md#global-agent-aliases).
 
 Sandbox precedence: `--no-sandbox` disables isolation; `--sandbox` forces it on; otherwise `nono.json` controls it. Restrictive network flags (`--offline`/`--allow-host`) force isolation when the folder has not enabled it. With no sandbox configuration or restrictive flags, cradle runs bare `pi` with an OS-isolation warning. `--sandbox` uses the folder’s grants when present.
 
