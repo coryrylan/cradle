@@ -1,3 +1,9 @@
+## [1.11.0](https://github.com/coryrylan/cradle/compare/cradle-v1.10.1...cradle-v1.11.0) (2026-12-14)
+
+### Features
+
+* **cli:** support cwd defaults ([b1cdd56](https://github.com/coryrylan/cradle/commit/b1cdd56ac7c57afd52ccd5f4878f66a36c69c904))
+
 ## [1.10.1](https://github.com/coryrylan/cradle/compare/cradle-v1.10.0...cradle-v1.10.1) (2026-12-13)
 
 ### Bug Fixes
