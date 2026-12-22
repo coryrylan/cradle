@@ -1,23 +1,11 @@
 {
   "name": "@coryrylan/cradle-monorepo",
   "private": true,
-  "packageManager": "bun@1.4.2",
+  "packageManager": "pnpm@12.30.1",
   "type": "module",
-  "workspaces": {
-    "packages": [
-      "projects/*"
-    ],
-    "catalog": {
-      "@types/bun": "1.4.2",
-      "@eslint/js": "10.0.1",
-      "eslint": "10.9.1",
-      "typescript": "6.0.3",
-      "typescript-eslint": "8.68.0"
-    }
-  },
   "scripts": {
     "ci": "wireit",
-    "ci:nocache": "bun run clean && bun i --frozen-lockfile && bun run ci",
+    "ci:nocache": "pnpm run clean && pnpm install --frozen-lockfile && pnpm run ci",
     "format": "wireit",
     "format:fix": "wireit",
     "lint:knip": "wireit",
@@ -35,21 +23,19 @@
       ]
     },
     "format": {
-      "command": "prettier --config=prettier.config.js --check --cache .",
+      "command": "oxfmt --check",
       "files": [
-        "projects/**/*.ts",
-        "projects/**/*.json",
-        "projects/**/*.md",
-        "*.md",
+        "**/*.{js,cjs,mjs,ts,mts,cts,json,md,yml,yaml,css,html,svg,toml}",
+        "oxfmt.config.ts",
+        "!**/node_modules/**",
+        "!**/dist/**",
         "!**/.wireit/**",
-        "!**/dist/**"
+        "!**/coverage/**"
       ],
-      "output": [
-        "node_modules/.cache/prettier/**"
-      ]
+      "output": []
     },
     "format:fix": {
-      "command": "prettier --config=prettier.config.js --write ."
+      "command": "oxfmt"
     },
     "lint:knip": {
       "command": "knip --no-progress",
@@ -69,12 +55,13 @@
       "output": []
     },
     "release": {
-      "command": "cd projects/cli && HUSKY=0 bun x semantic-release"
+      "command": "cd projects/cli && HUSKY=0 pnpm exec semantic-release"
     }
   },
   "devDependencies": {
     "@commitlint/cli": "21.2.2",
     "@commitlint/config-conventional": "21.2.2",
+    "@coryrylan/tools": "1.7.1",
     "@semantic-release/changelog": "7.0.0",
     "@semantic-release/commit-analyzer": "13.0.1",
     "@semantic-release/exec": "7.1.0",
@@ -88,7 +75,7 @@
     "conventional-changelog-conventionalcommits": "9.3.1",
     "husky": "9.1.7",
     "knip": "6.33.0",
-    "prettier": "3.9.6",
+    "oxfmt": "0.83.0",
     "semantic-release": "25.0.9",
     "wireit": "0.14.13"
   }

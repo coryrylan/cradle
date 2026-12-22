@@ -28,37 +28,33 @@ Or install the npm package — the installed command is still `cradle`, and [Bun
 npm install -g @coryrylan/cradle
 ```
 
-The install script and binaries are statically deployed with the [docs site](https://coryrylan.github.io/cradle/); from a clone, `bun run install:local` in `projects/cli/` builds and installs the same binary locally.
+The install script and binaries are statically deployed with the [docs site](https://coryrylan.github.io/cradle/); from a clone, `pnpm run install:local` in `projects/cli/` builds and installs the same binary locally.
 
 ## Development
 
-Clone the repo and install dependencies:
+From the repo root, install the pinned toolchain and dependencies, then start the CLI:
 
 ```bash
-bun install
-```
-
-Run the CLI directly:
-
-```bash
-bun start
+mise run install
+cd projects/cli
+pnpm run start
 ```
 
 ## Commands
 
-| Command                   | Description                                                     |
-| ------------------------- | --------------------------------------------------------------- |
-| `bun start`               | Run the CLI via Bun                                             |
-| `bun run build`           | Build ESM bundle, type declarations, and platform binaries      |
-| `bun run test`            | Run tests (no coverage)                                         |
-| `bun run test:coverage`   | Run tests with coverage; enforces thresholds from `bunfig.toml` |
-| `bun run lint`            | Lint this package with ESLint (typescript-eslint strict)        |
-| `bun run ci`              | Run lint + build + test:coverage (used in CI)                   |
-| `bun run ci:nocache`      | Clean `dist/` then run `ci` (useful for cache debugging)        |
-| `bun run install:local`   | Build and install binary to `~/.local/bin`                      |
-| `bun run uninstall:local` | Remove locally installed binary                                 |
+| Command                    | Description                                                     |
+| -------------------------- | --------------------------------------------------------------- |
+| `pnpm run start`           | Run the CLI via Bun                                             |
+| `pnpm run build`           | Build ESM bundle, type declarations, and platform binaries      |
+| `pnpm run test`            | Run tests (no coverage)                                         |
+| `pnpm run test:coverage`   | Run tests with coverage; enforces thresholds from `bunfig.toml` |
+| `pnpm run lint`            | Lint this package with ESLint (typescript-eslint strict)        |
+| `pnpm run ci`              | Run lint + build + test:coverage (used in CI)                   |
+| `pnpm run ci:nocache`      | Clean `dist/` then run `ci` (useful for cache debugging)        |
+| `pnpm run install:local`   | Build and install binary to `~/.local/bin`                      |
+| `pnpm run uninstall:local` | Remove locally installed binary                                 |
 
-> Formatting (Prettier) and Knip (unused files / deps / exports) run at the monorepo root, not per-package. From the repo root: `bun run format` / `bun run format:fix` and `bun run lint:knip`.
+> Formatting (Oxfmt) and Knip (unused files / deps / exports) run at the monorepo root, not per-package. From the repo root: `pnpm run format` / `pnpm run format:fix` and `pnpm run lint:knip`.
 
 ## CLI Usage
 

@@ -1,0 +1,14 @@
+packages:
+  - 'projects/*'
+
+catalog:
+  '@eslint/js': 10.0.1
+  '@types/bun': 1.5.0
+  '@typescript/native': npm:typescript@7.1.2
+  eslint: 10.9.1
+  # ESLint uses the TypeScript 6 API. The native package provides tsc.
+  typescript: npm:@typescript/typescript6@6.0.2
+  typescript-eslint: 8.68.0
+
+minimumReleaseAgeExclude:
+  - '@coryrylan/tools@1.7.1'

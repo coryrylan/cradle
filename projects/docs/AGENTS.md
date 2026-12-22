@@ -25,6 +25,6 @@ This file only covers how `projects/docs` wires Elements into Eleventy. For comp
 
 ## Verification
 
-- Run `bun run build` in `projects/docs` after layout, renderer, or asset pipeline changes.
-- Run `bun run lint` when editing Eleventy config or layout TypeScript.
-- Run both together with `bun run ci` from inside `projects/docs` — wireit-wrapped scripts must run in the package, not via `bun --filter`.
+- Run `pnpm run build` in `projects/docs` after layout, renderer, or asset pipeline changes.
+- Run `pnpm run lint` when editing Eleventy config or layout TypeScript.
+- Run both together with `pnpm run ci` from inside `projects/docs`.

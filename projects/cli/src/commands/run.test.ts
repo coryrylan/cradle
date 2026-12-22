@@ -667,22 +667,29 @@ describe('materializeRun', () => {
 });
 
 describe('planRun sandbox cwd guard', () => {
+  let home: string;
+
+  beforeEach(async () => {
+    home = join(root, 'home');
+    await mkdir(home, { recursive: true });
+  });
+
   it('should refuse to sandbox from the home directory with a friendly error naming the path', async () => {
-    await expect(planRun({ dir: agentDir }, { ...deps, cwd: '/home/u', home: '/home/u' })).rejects.toThrow(
-      'cannot sandbox from /home/u'
+    await expect(planRun({ dir: agentDir }, { ...deps, cwd: home, home })).rejects.toThrow(
+      `cannot sandbox from ${home}`
     );
   });
 
   it('should refuse to sandbox from an ancestor of the home directory (e.g. /Users)', async () => {
-    await expect(planRun({ dir: agentDir }, { ...deps, cwd: '/home', home: '/home/u' })).rejects.toThrow(
-      'cannot sandbox from /home'
+    await expect(planRun({ dir: agentDir }, { ...deps, cwd: root, home })).rejects.toThrow(
+      `cannot sandbox from ${root}`
     );
   });
 
   it('should refuse to sandbox from a directory that itself contains nono’s protected state root', async () => {
-    await expect(planRun({ dir: agentDir }, { ...deps, cwd: '/home/u/.local', home: '/home/u' })).rejects.toThrow(
-      'cannot sandbox from /home/u/.local'
-    );
+    const cwd = join(home, '.local');
+    await mkdir(cwd, { recursive: true });
+    await expect(planRun({ dir: agentDir }, { ...deps, cwd, home })).rejects.toThrow(`cannot sandbox from ${cwd}`);
   });
 
   it('should leave a normal project cwd unaffected', async () => {
@@ -692,7 +699,7 @@ describe('planRun sandbox cwd guard', () => {
 
   it('should not apply the guard to an unsandboxed run from the home directory', async () => {
     const which = createWhichStub({ pi: '/shims/pi' });
-    const plan = await planRun({ dir: agentDir, noSandbox: true }, { ...deps, which, cwd: '/home/u', home: '/home/u' });
+    const plan = await planRun({ dir: agentDir, noSandbox: true }, { ...deps, which, cwd: home, home });
     expect(plan.profile).toBeNull();
     expect(composeArgv(plan.launch)[0]).toBe('/shims/pi');
   });
