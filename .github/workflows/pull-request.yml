@@ -8,4 +8,4 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-ci
-      - run: bun run ci
+      - run: pnpm run ci

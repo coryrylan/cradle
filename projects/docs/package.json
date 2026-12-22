@@ -13,7 +13,7 @@
   },
   "wireit": {
     "build": {
-      "command": "eleventy && bun copy-cli-assets.js",
+      "command": "eleventy && node copy-cli-assets.js",
       "dependencies": [
         "../cli:build"
       ],

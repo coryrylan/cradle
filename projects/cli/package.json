@@ -45,7 +45,7 @@
   },
   "homepage": "https://github.com/coryrylan/cradle/tree/main/projects/cli#readme",
   "engines": {
-    "bun": ">=1.4.2"
+    "bun": ">=1.5.0"
   },
   "publishConfig": {
     "access": "public"
@@ -53,7 +53,7 @@
   "scripts": {
     "start": "wireit",
     "ci": "wireit",
-    "ci:nocache": "bun run clean && bun run ci",
+    "ci:nocache": "pnpm run clean && pnpm run ci",
     "clean": "rm -rf dist",
     "test": "wireit",
     "test:coverage": "wireit",
@@ -219,7 +219,7 @@
       "cache": false
     },
     "release": {
-      "command": "HUSKY=0 bun x semantic-release",
+      "command": "HUSKY=0 pnpm exec semantic-release",
       "dependencies": [
         "ci"
       ]
@@ -229,11 +229,12 @@
     "yargs": "^18.1.0"
   },
   "devDependencies": {
-    "@coryrylan/tools": "1.1.1",
+    "@coryrylan/tools": "1.7.1",
     "@eslint/js": "catalog:",
     "@eslint/json": "2.0.1",
     "@types/bun": "catalog:",
     "@types/yargs": "17.0.35",
+    "@typescript/native": "catalog:",
     "eslint": "catalog:",
     "eslint-plugin-jsdoc": "64.2.1",
     "typescript": "catalog:",

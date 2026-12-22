@@ -10,12 +10,16 @@ runs:
         install: true
         cache: true
     - uses: google/wireit@setup-github-actions-caching/v2
-    - name: Cache bun install cache
+    - name: Locate pnpm store
+      id: pnpm-store
+      shell: bash
+      run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+    - name: Cache pnpm store
       uses: actions/cache@v5
       with:
-        path: ~/.bun/install/cache
-        key: ${{ runner.os }}-${{ runner.arch }}-bun-cache-${{ hashFiles('bun.lock') }}-v1
-        restore-keys: ${{ runner.os }}-${{ runner.arch }}-bun-cache-
+        path: ${{ steps.pnpm-store.outputs.path }}
+        key: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: ${{ runner.os }}-${{ runner.arch }}-pnpm-store-
     - name: Install dependencies
       shell: bash
-      run: bun install --frozen-lockfile
+      run: pnpm install --frozen-lockfile

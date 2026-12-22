@@ -391,7 +391,7 @@ describe('run command', () => {
     const stateDir = stateDirFor(agentDir, stateRootFor(root, PKG_ROOT, env['CRADLE_STATE_DIR']));
     const sessionsDir = join(stateDir, 'sessions');
     const args = ['task', 'run', agentDir, 'brief'];
-    const timerPreview = await runCli(['task', 'install', agentDir, 'brief', '--dry-run'], env);
+    const timerPreview = await runCli(['task', 'install', agentDir, 'brief', '--dry-run'], { ...env, HOME: root });
     expect(timerPreview.exitCode).toBe(0);
     expect(timerPreview.stdout).toContain(`cwd: ${join(sessionsDir, '<session-id>', 'tmp')}\n`);
 

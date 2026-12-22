@@ -2,31 +2,21 @@
 lockfile = true
 
 [tools]
-bun = "1.4.4"
+bun = "1.5.0"
 node = "26.13.0"
+pnpm = "12.30.1"
 
 [tasks.clean]
-run = [
-  "git clean -dfX"
-]
+run = ["git clean -dfX"]
 
 # Bare `mise lock` only refreshes platforms already present in mise.lock, so a
 # newly added tool records no URLs at all and CI's `mise install --locked`
 # fails on linux-x64. Always lock through this task.
 [tasks.lock]
-run = [
-  "mise lock -p linux-x64,linux-arm64,macos-arm64"
-]
+run = ["mise lock -p linux-x64,linux-arm64,macos-arm64"]
 
 [tasks.install]
-run = [
-  "mise install",
-  "mise exec -- bun install --frozen-lockfile",
-]
+run = ["mise install", "mise exec -- pnpm install --frozen-lockfile"]
 
 [tasks.setup]
-run = [
-  "mise run clean",
-  "mise run install",
-  "bun run ci",
-]
+run = ["mise run clean", "mise run install", "pnpm run ci"]

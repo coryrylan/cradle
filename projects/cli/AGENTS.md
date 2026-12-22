@@ -26,27 +26,26 @@ This file provides guidance to agents when working with code in this `projects/c
 - **Testability split**: every module except `util/proc.ts` (real `Bun.spawn`) and `cli.ts` (Yargs wiring) is pure/dependency-injected and unit-tested in-process. `cli.ts` is exercised only via the subprocess smoke tests in `src/index.test.ts`; `util/proc.ts` also has direct tests (`proc.test.ts`) that really spawn trivial commands (`true`, `sh -c`) — no mocks, but keep new spawn/wiring logic thin and out of the in-process import graph of the pure modules. `commands/run.ts` splits into `planRun` (composition, injectable `which`/`cwd`/`home` — builds the profile content via pure `buildProfileJson`) and `materializeRun` (real fs against temp dirs in tests; writes the generated extensions + `nono-profile.json` under the `CRADLE_STATE_DIR`-controlled state dir, so tests never touch a real global path).
 - **Package name**: `@coryrylan/cradle`. **Bin name**: `cradle` (what users type). Don't conflate the two.
 - **Module system**: ES modules (`type: "module"`). Relative imports use `.js` extensions even for `.ts` sources (standard ESM/TS convention).
-- **Task runner**: [Wireit](https://github.com/google/wireit) wraps every npm script for dependency tracking and caching — always invoke via `bun run <script>`, not directly.
-- **Lint**: ESLint runs per-package (`bun run lint`). [Knip](https://knip.dev) is configured at the monorepo root (`knip.config.js`, note `ignore: ['examples/**']` and `ignoreExportsUsedInFile`) and runs across all workspaces via `bun run lint:knip` from the repo root.
+- **Task runner**: [Wireit](https://github.com/google/wireit) wraps package scripts for dependency tracking and caching — invoke via `pnpm run <script>`.
+- **Lint**: ESLint runs per-package (`pnpm run lint`). [Knip](https://knip.dev) is configured at the monorepo root (`knip.config.js`, note `ignore: ['examples/**']` and `ignoreExportsUsedInFile`) and runs across all workspaces via `pnpm run lint:knip` from the repo root.
 
 ## Common Commands
 
-Run from `projects/cli/` (wireit-wrapped scripts must run inside the package — bun's `--filter` runner is not wireit-compatible):
+After `mise run install` at the repo root, run these commands from `projects/cli/`:
 
 ```bash
-bun install                  # Install deps (resolves at workspace root)
-bun start                    # Run the CLI (via wireit: `bun src/index.ts`)
-bun src/index.ts <args>      # Run CLI directly with args
-bun run lint                 # ESLint (typescript-eslint strict) for this package
-bun run test                 # Run all tests
-bun run test:coverage        # Run tests with coverage; enforces thresholds from bunfig.toml
-bun test src/agent/folder.test.ts    # Run a single test file (bypass wireit)
-bun test -t "pattern"        # Run tests matching a name pattern
-bun run build                # Full build (ESM + .d.ts + 5 platform binaries)
-bun run ci                   # lint + build + test:coverage
-bun run ci:nocache           # Clean dist/ then run ci (useful when debugging cache issues)
-bun run install:local        # Build + install binary to ~/.local/bin/cradle
-bun run uninstall:local      # Remove ~/.local/bin/cradle
+pnpm run start                     # Run the CLI (via Wireit: `bun src/index.ts`)
+bun src/index.ts <args>            # Run CLI directly with args
+pnpm run lint                      # ESLint (typescript-eslint strict) for this package
+pnpm run test                      # Run all tests
+pnpm run test:coverage             # Run tests with coverage; enforces thresholds from bunfig.toml
+bun test src/agent/folder.test.ts  # Run a single test file (bypass Wireit)
+bun test -t "pattern"              # Run tests matching a name pattern
+pnpm run build                     # Full build (ESM + .d.ts + 5 platform binaries)
+pnpm run ci                        # lint + build + test:coverage
+pnpm run ci:nocache                # Clean dist/ then run ci (useful when debugging cache issues)
+pnpm run install:local             # Build + install binary to ~/.local/bin/cradle
+pnpm run uninstall:local           # Remove ~/.local/bin/cradle
 ```
 
 ### Coverage thresholds (bunfig.toml)

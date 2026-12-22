@@ -27,13 +27,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-ci
-      - run: bun run build
+      - run: pnpm run build
         working-directory: projects/docs
         env:
           PAGES_BASE_URL: /cradle/
       - name: Verify installer binary version
         run: |
-          expected="$(bun -p "require('./projects/cli/package.json').version")"
+          expected="$(node -p "require('./projects/cli/package.json').version")"
           actual="$(projects/docs/dist/bin/cradle-linux-x64 --version)"
           if [[ "$actual" != "$expected" ]]; then
             echo "::error::Installer binary reports $actual, expected $expected"

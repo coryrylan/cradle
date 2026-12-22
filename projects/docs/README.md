@@ -7,20 +7,20 @@ The Eleventy + [NVIDIA Elements](https://nvidia.github.io/elements/) documentati
 Install dependencies at the repo root, then run the dev server from this package:
 
 ```sh
-bun install
+mise run install
 cd projects/docs
-bun run dev
+pnpm run dev
 ```
 
 Open http://localhost:8082/ to view the site.
 
 ## Tasks
 
-| Command         | Description                                           |
-| --------------- | ----------------------------------------------------- |
-| `bun run dev`   | Start the local development server                    |
-| `bun run build` | Generate the production site into `dist/`             |
-| `bun run lint`  | Lint the JavaScript and TypeScript source with ESLint |
-| `bun run ci`    | Run `lint` + `build` (used in CI)                     |
+| Command          | Description                                           |
+| ---------------- | ----------------------------------------------------- |
+| `pnpm run dev`   | Start the local development server                    |
+| `pnpm run build` | Generate the production site into `dist/`             |
+| `pnpm run lint`  | Lint the JavaScript and TypeScript source with ESLint |
+| `pnpm run ci`    | Run `lint` + `build` (used in CI)                     |
 
 See the [Eleventy documentation](https://www.11ty.dev/docs/) for template, data, and configuration details.

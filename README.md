@@ -52,7 +52,7 @@ my-agent/
 
 ## This repo
 
-Bun workspaces monorepo. Packages live under `projects/`.
+This repo uses pnpm workspaces. Packages live under `projects/`. Bun is still used to run, test, and compile the CLI.
 
 - [`projects/cli`](./projects/cli) — `@coryrylan/cradle`, the `cradle` CLI (bin: `cradle`). The runtime itself, built with Bun and TypeScript and compiled to standalone platform binaries.
 - [`projects/docs`](./projects/docs) — `@coryrylan/cradle-docs`, the Eleventy + [NVIDIA Elements](https://nvidia.github.io/elements/) documentation site. Deployed statically (it also hosts `install.sh` and the platform binaries); not published to npm.
@@ -60,14 +60,16 @@ Bun workspaces monorepo. Packages live under `projects/`.
 ## Common commands (run at root)
 
 ```bash
-bun install          # install deps for all workspaces
-bun run ci           # format + lint:knip + per-package ci (lint + build + test)
-bun run format       # prettier check across the monorepo
-bun run format:fix   # prettier write
-bun run lint:knip    # knip across all workspaces (unused files / deps / exports)
+mise run install    # install the pinned Node, pnpm, and Bun toolchain and workspace dependencies
+pnpm run ci         # format + lint:knip + per-package ci (lint + build + test)
+pnpm run format     # oxfmt check across the monorepo
+pnpm run format:fix # oxfmt write
+pnpm run lint:knip  # knip across all workspaces (unused files / deps / exports)
 ```
 
-Package-scoped scripts (`build`, `test`, `lint`, …) run inside the package — e.g. `cd projects/cli && bun run build`. See each package's `README.md` and the root [`AGENTS.md`](./AGENTS.md) for details.
+With the toolchain already installed, use `pnpm install --frozen-lockfile` to install dependencies. When switching from Bun, remove the old `node_modules` directories in the root and both packages before installing.
+
+Run package-scoped scripts from the relevant package — e.g. `cd projects/cli && pnpm run build`. See each package's `README.md` and the root [`AGENTS.md`](./AGENTS.md) for details.
 
 MCP servers can be declared in an agent’s `mcp.json`. Cradle enables Pi’s MCP built-ins and registers those servers at launch. See [`examples/mcp`](./examples/mcp) and the [folder format](./ARCHITECTURE.md#mcpjson).
 
