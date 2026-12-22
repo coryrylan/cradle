@@ -77,6 +77,6 @@
     "knip": "6.33.0",
     "oxfmt": "0.83.0",
     "semantic-release": "25.0.9",
-    "wireit": "0.14.13"
+    "wireit": "0.15.0"
   }
 }
