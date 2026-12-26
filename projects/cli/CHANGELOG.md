@@ -1,3 +1,9 @@
+## [1.11.2](https://github.com/coryrylan/cradle/compare/cradle-v1.11.1...cradle-v1.11.2) (2026-12-26)
+
+### Bug Fixes
+
+* **cli:** update dependencies ([52ca22e](https://github.com/coryrylan/cradle/commit/52ca22e24eafa11b8c0dac7259d8e85c1d63fcaa))
+
 ## [1.11.1](https://github.com/coryrylan/cradle/compare/cradle-v1.11.0...cradle-v1.11.1) (2026-12-22)
 
 ### Bug Fixes
