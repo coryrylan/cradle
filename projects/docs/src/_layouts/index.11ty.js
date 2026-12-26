@@ -16,8 +16,8 @@ export function render(data) {
   const currentUrl = data.page?.url ?? '/';
 
   const menuItems = NAV_ITEMS.map(item => {
-    const openTag = item.url === currentUrl ? '<nve-menu-item selected>' : '<nve-menu-item>';
-    return `${openTag}<a href="${item.href}">${item.label}</a></nve-menu-item>`;
+    const selected = item.url === currentUrl ? 'selected' : '';
+    return `<nve-menu-item ${selected}><a href="${item.href}">${item.label}</a></nve-menu-item>`;
   }).join('\n                  ');
 
   return /* html */ `

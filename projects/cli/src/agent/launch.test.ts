@@ -228,9 +228,8 @@ describe('composePiArgv', () => {
   });
 
   it('should leave argv unchanged when packageEntries is absent', () => {
-    const withEntries = createSpec({ packageEntries: ['/pkg/tool/index.ts'] });
-    const { packageEntries, ...specWithoutEntries } = withEntries;
-    void packageEntries;
+    const specWithoutEntries = { ...createSpec({ packageEntries: ['/pkg/tool/index.ts'] }) };
+    delete specWithoutEntries.packageEntries;
     expect(composePiArgv(specWithoutEntries)).toEqual(composePiArgv(createSpec()));
   });
 

@@ -226,17 +226,17 @@
     }
   },
   "dependencies": {
-    "yargs": "^18.1.0"
+    "yargs": "^18.2.1"
   },
   "devDependencies": {
     "@coryrylan/tools": "1.7.1",
     "@eslint/js": "catalog:",
-    "@eslint/json": "2.0.1",
+    "@eslint/json": "2.1.2",
     "@types/bun": "catalog:",
     "@types/yargs": "17.0.35",
     "@typescript/native": "catalog:",
     "eslint": "catalog:",
-    "eslint-plugin-jsdoc": "64.2.1",
+    "eslint-plugin-jsdoc": "65.10.1",
     "typescript": "catalog:",
     "typescript-eslint": "catalog:"
   }
