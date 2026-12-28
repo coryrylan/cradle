@@ -229,7 +229,7 @@
     "yargs": "^18.2.1"
   },
   "devDependencies": {
-    "@coryrylan/tools": "1.7.1",
+    "@coryrylan/tools": "catalog:",
     "@eslint/js": "catalog:",
     "@eslint/json": "2.1.2",
     "@types/bun": "catalog:",

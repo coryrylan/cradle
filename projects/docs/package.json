@@ -50,10 +50,10 @@
     }
   },
   "dependencies": {
-    "@nvidia-elements/code": "2.5.4",
-    "@nvidia-elements/core": "2.34.0",
-    "@nvidia-elements/styles": "2.2.1",
-    "@nvidia-elements/themes": "2.0.4"
+    "@nvidia-elements/code": "catalog:",
+    "@nvidia-elements/core": "catalog:",
+    "@nvidia-elements/styles": "catalog:",
+    "@nvidia-elements/themes": "catalog:"
   },
   "devDependencies": {
     "@11ty/eleventy": "3.2.0",

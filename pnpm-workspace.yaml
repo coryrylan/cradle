@@ -2,7 +2,12 @@ packages:
   - 'projects/*'
 
 catalog:
+  '@coryrylan/tools': 1.7.1
   '@eslint/js': 10.0.1
+  '@nvidia-elements/code': 2.5.4
+  '@nvidia-elements/core': 2.34.0
+  '@nvidia-elements/styles': 2.2.1
+  '@nvidia-elements/themes': 2.0.4
   '@types/bun': 1.5.0
   '@typescript/native': npm:typescript@7.1.2
   eslint: 10.17.0
