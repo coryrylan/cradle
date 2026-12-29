@@ -8,7 +8,7 @@ workflows:
         - 'actions/checkout@v6'
         - 'actions/configure-pages@v5'
         - 'actions/deploy-pages@v4'
-        - 'actions/upload-pages-artifact@v3'
+        - 'actions/upload-pages-artifact@v5'
         - 'google/wireit@setup-github-actions-caching/v2'
         - 'jdx/mise-action@e6a8b3978addb5a52f2b4cd9d91eafa7f0ab959d'
     '.github/workflows/pull-request.yml':
@@ -49,18 +49,18 @@ dependencies:
         commit: 'sha1-1e223db275d687790206a7acac4d1a11bd6fe629'
         owner_id: 44036562
         repo_id: 200437066
-    'actions/upload-artifact@v4':
-        ref: 'v4'
-        commit: 'sha1-ea165f8d65b6e75b540449e92b4886f43607fa02'
+    'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a':
+        ref: 'v7.0.1'
+        commit: 'sha1-043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'
         owner_id: 44036562
         repo_id: 192625955
-    'actions/upload-pages-artifact@v3':
-        ref: 'v3'
-        commit: 'sha1-56afc609e74202658d3ffba0e8f6dda462b719fa'
+    'actions/upload-pages-artifact@v5':
+        ref: 'v5'
+        commit: 'sha1-184611a949513b20f61dfa428290541c8711cfdf'
         owner_id: 44036562
         repo_id: 496012378
         uses:
-            - 'actions/upload-artifact@v4'
+            - 'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a'
     'google/wireit@setup-github-actions-caching/v2':
         ref: 'setup-github-actions-caching/v2'
         commit: 'sha1-9d7c2e5346f8ef1b1ab6014c4e96c74e234f7ed5'
