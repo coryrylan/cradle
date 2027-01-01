@@ -13,7 +13,7 @@ catalog:
   eslint: 10.17.0
   # ESLint uses the TypeScript 6 API. The native package provides tsc.
   typescript: npm:@typescript/typescript6@6.0.2
-  typescript-eslint: 8.77.0
+  typescript-eslint: 8.79.0
 
 minimumReleaseAge: 1440
 
